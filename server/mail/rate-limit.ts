@@ -29,7 +29,7 @@ export function assessDirectSendRateLimit(attempts: { createdAt: Date }[], now: 
 
 export const TEST_SEND_LIMITS = {
   minIntervalMs: 60_000,
-  maxPerHour: 3,
+  maxPerHour: 10,
   hourMs: 60 * 60 * 1000,
   stalePendingMs: 2 * 60 * 1000,
 } as const;
@@ -40,7 +40,7 @@ export function assessTestSendRateLimit(attempts: { createdAt: Date }[], now: Da
   if (recent.length >= TEST_SEND_LIMITS.maxPerHour) {
     return {
       allowed: false as const,
-      message: "Test sending is limited to 3 messages per hour.",
+      message: "Test sending is limited to 10 messages per hour.",
     };
   }
 
