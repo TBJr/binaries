@@ -68,6 +68,7 @@ export function CampaignsPage() {
 
   useEffect(() => {
     let cancelled = false;
+    setLoading(true);
     fetchData()
       .catch((err) => {
         if (!cancelled) {
@@ -93,17 +94,21 @@ export function CampaignsPage() {
   }, [fetchData]);
 
   const handleDuplicate = async (campaign: Campaign) => {
+    setActionBusy(true);
+    setError(null);
     try {
       const { campaign: copy } = await duplicateCampaign(campaign.id);
       window.location.href = `/app/campaigns/${copy.id}/edit/`;
     } catch (err) {
       setError(err instanceof CampaignApiError ? err.message : "Could not duplicate campaign");
+      setActionBusy(false);
     }
   };
 
   const confirmDelete = async () => {
-    if (!pendingDelete) return;
+    if (!pendingDelete || actionBusy) return;
     setActionBusy(true);
+    setError(null);
     try {
       await deleteCampaign(pendingDelete.id);
       setPendingDelete(null);
@@ -116,8 +121,9 @@ export function CampaignsPage() {
   };
 
   const confirmCancel = async () => {
-    if (!pendingCancel) return;
+    if (!pendingCancel || actionBusy) return;
     setActionBusy(true);
+    setError(null);
     try {
       await cancelCampaign(pendingCancel.id);
       setPendingCancel(null);
@@ -241,14 +247,21 @@ export function CampaignsPage() {
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel disabled={actionBusy}>Cancel</AlertDialogCancel>
-            <AlertDialogAction disabled={actionBusy} onClick={confirmDelete}>
+            <AlertDialogAction
+              pending={actionBusy}
+              pendingLabel="Deleting…"
+              onClick={(event) => {
+                event.preventDefault();
+                void confirmDelete();
+              }}
+            >
               Delete
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
 
-      <AlertDialog open={Boolean(pendingCancel)} onOpenChange={(open) => !open && setPendingCancel(null)}>
+      <AlertDialog open={Boolean(pendingCancel)} onOpenChange={(open) => !open && !actionBusy && setPendingCancel(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>Cancel campaign?</AlertDialogTitle>
@@ -258,7 +271,14 @@ export function CampaignsPage() {
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel disabled={actionBusy}>Keep</AlertDialogCancel>
-            <AlertDialogAction disabled={actionBusy} onClick={confirmCancel}>
+            <AlertDialogAction
+              pending={actionBusy}
+              pendingLabel="Cancelling…"
+              onClick={(event) => {
+                event.preventDefault();
+                void confirmCancel();
+              }}
+            >
               Cancel campaign
             </AlertDialogAction>
           </AlertDialogFooter>

@@ -68,6 +68,8 @@ export function UserDetailsPage() {
   const [changing, setChanging] = useState(false);
   const [savingRoles, setSavingRoles] = useState(false);
   const [savingProfile, setSavingProfile] = useState(false);
+  const [securityBusy, setSecurityBusy] = useState(false);
+  const [securityPendingLabel, setSecurityPendingLabel] = useState("Working…");
   const [roleOptions, setRoleOptions] = useState<{ key: string; name: string }[]>([]);
   const [rolesLoading, setRolesLoading] = useState(false);
   const { can } = useAuthorization();
@@ -197,19 +199,35 @@ export function UserDetailsPage() {
   }
 
   async function setStatus(status: "active" | "suspended" | "deactivated") {
+    if (securityBusy) return;
     setError(null);
-    const response = await fetch(`/api/admin/users/${userId}/status`, {
-      method: "POST",
-      credentials: "include",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ status }),
-    });
-    const payload = await response.json();
-    if (!response.ok) {
-      setError(payload.error ?? "Could not change account status.");
-      return;
+    setSecurityPendingLabel(
+      status === "suspended" ? "Suspending…" : status === "active" ? "Reactivating…" : "Deactivating…",
+    );
+    setSecurityBusy(true);
+    try {
+      const response = await fetch(`/api/admin/users/${userId}/status`, {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ status }),
+      });
+      const payload = await response.json();
+      if (!response.ok) {
+        setError(payload.error ?? "Could not change account status.");
+        return;
+      }
+      setAccount(payload.user);
+      setMessage(
+        status === "suspended"
+          ? "Account suspended."
+          : status === "active"
+            ? "Account reactivated."
+            : "Account deactivated.",
+      );
+    } finally {
+      setSecurityBusy(false);
     }
-    setAccount(payload.user);
   }
 
   function openVerify() {
@@ -246,15 +264,25 @@ export function UserDetailsPage() {
   }
 
   async function resetPassword() {
+    if (securityBusy) return;
     setError(null);
     setMessage(null);
-    const response = await fetch(`/api/admin/users/${userId}/password-reset`, { method: "POST", credentials: "include" });
-    const payload = await response.json().catch(() => ({}));
-    if (!response.ok) {
-      setError(typeof payload.error === "string" ? payload.error : "Could not request a password reset.");
-      return;
+    setSecurityPendingLabel("Resetting…");
+    setSecurityBusy(true);
+    try {
+      const response = await fetch(`/api/admin/users/${userId}/password-reset`, {
+        method: "POST",
+        credentials: "include",
+      });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        setError(typeof payload.error === "string" ? payload.error : "Could not request a password reset.");
+        return;
+      }
+      setMessage("Password reset email requested.");
+    } finally {
+      setSecurityBusy(false);
     }
-    setMessage("Password reset email requested.");
   }
 
   function openChangePassword() {
@@ -313,15 +341,25 @@ export function UserDetailsPage() {
   }
 
   async function revokeSessions() {
+    if (securityBusy) return;
     setError(null);
     setMessage(null);
-    const response = await fetch(`/api/admin/users/${userId}/sessions`, { method: "DELETE", credentials: "include" });
-    if (!response.ok) {
-      setError("Could not revoke sessions.");
-      return;
+    setSecurityPendingLabel("Revoking…");
+    setSecurityBusy(true);
+    try {
+      const response = await fetch(`/api/admin/users/${userId}/sessions`, {
+        method: "DELETE",
+        credentials: "include",
+      });
+      if (!response.ok) {
+        setError("Could not revoke sessions.");
+        return;
+      }
+      setMessage("Sessions revoked.");
+      await load({ silent: true });
+    } finally {
+      setSecurityBusy(false);
     }
-    setMessage("Sessions revoked.");
-    await load({ silent: true });
   }
 
   function openDelete() {
@@ -427,16 +465,65 @@ export function UserDetailsPage() {
             <CardHeader><CardTitle>Security</CardTitle></CardHeader>
             <CardContent className="space-y-3">
               <div className="flex flex-wrap gap-2">
-                <Button type="button" variant="outline" onClick={() => void setStatus("suspended")}>Suspend</Button>
-                <Button type="button" variant="outline" onClick={() => void setStatus("active")}>Reactivate</Button>
-                <Button type="button" variant="outline" onClick={() => void setStatus("deactivated")}>Deactivate</Button>
-                <Button type="button" variant="outline" onClick={() => void revokeSessions()}>Revoke sessions</Button>
-                <Button type="button" variant="outline" onClick={() => void resetPassword()}>Reset password</Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={securityBusy}
+                  pending={securityBusy && securityPendingLabel === "Suspending…"}
+                  pendingLabel="Suspending…"
+                  onClick={() => void setStatus("suspended")}
+                >
+                  Suspend
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={securityBusy}
+                  pending={securityBusy && securityPendingLabel === "Reactivating…"}
+                  pendingLabel="Reactivating…"
+                  onClick={() => void setStatus("active")}
+                >
+                  Reactivate
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={securityBusy}
+                  pending={securityBusy && securityPendingLabel === "Deactivating…"}
+                  pendingLabel="Deactivating…"
+                  onClick={() => void setStatus("deactivated")}
+                >
+                  Deactivate
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={securityBusy}
+                  pending={securityBusy && securityPendingLabel === "Revoking…"}
+                  pendingLabel="Revoking…"
+                  onClick={() => void revokeSessions()}
+                >
+                  Revoke sessions
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={securityBusy}
+                  pending={securityBusy && securityPendingLabel === "Resetting…"}
+                  pendingLabel="Resetting…"
+                  onClick={() => void resetPassword()}
+                >
+                  Reset password
+                </Button>
                 {isSuperAdmin ? (
-                  <Button type="button" variant="outline" onClick={openChangePassword}>Change password</Button>
+                  <Button type="button" variant="outline" disabled={securityBusy} onClick={openChangePassword}>
+                    Change password
+                  </Button>
                 ) : null}
                 {canDeleteAccount ? (
-                  <Button type="button" variant="destructive" onClick={openDelete}>Delete account</Button>
+                  <Button type="button" variant="destructive" disabled={securityBusy} onClick={openDelete}>
+                    Delete account
+                  </Button>
                 ) : null}
               </div>
               <ul className="space-y-2 text-sm">

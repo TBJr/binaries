@@ -80,6 +80,7 @@ export function CampaignWizard({
   );
   const [previewOpen, setPreviewOpen] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [busyLabel, setBusyLabel] = useState("Saving…");
   const [actionError, setActionError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
 
@@ -203,6 +204,7 @@ export function CampaignWizard({
   const goNext = async () => {
     setActionError(null);
     setMessage(null);
+    setBusyLabel("Saving…");
     setBusy(true);
     try {
       if (step === 0) {
@@ -283,6 +285,7 @@ export function CampaignWizard({
   };
 
   const saveDraft = async () => {
+    setBusyLabel("Saving…");
     setBusy(true);
     setActionError(null);
     setPrepareBlock(null);
@@ -308,6 +311,7 @@ export function CampaignWizard({
   };
 
   const markReady = async () => {
+    setBusyLabel("Preparing…");
     setBusy(true);
     setActionError(null);
     setPrepareBlock(null);
@@ -843,15 +847,36 @@ export function CampaignWizard({
         <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
           {step === 4 ? (
             <>
-              <Button type="button" variant="outline" className="w-full sm:w-auto" disabled={busy} onClick={saveDraft}>
+              <Button
+                type="button"
+                variant="outline"
+                className="w-full sm:w-auto"
+                disabled={busy}
+                pending={busy && busyLabel === "Saving…"}
+                pendingLabel="Saving…"
+                onClick={() => void saveDraft()}
+              >
                 Save as draft
               </Button>
-              <Button type="button" className="w-full sm:w-auto" disabled={busy} onClick={markReady}>
+              <Button
+                type="button"
+                className="w-full sm:w-auto"
+                disabled={busy}
+                pending={busy && busyLabel === "Preparing…"}
+                pendingLabel="Preparing…"
+                onClick={() => void markReady()}
+              >
                 Mark as ready
               </Button>
             </>
           ) : (
-            <Button type="button" className="w-full sm:w-auto" disabled={busy} onClick={goNext}>
+            <Button
+              type="button"
+              className="w-full sm:w-auto"
+              pending={busy}
+              pendingLabel={busyLabel}
+              onClick={() => void goNext()}
+            >
               Next
             </Button>
           )}

@@ -118,12 +118,22 @@ export function CampaignDetailsPage() {
                 </Button>
               )}
               {campaign && ["ready", "scheduled"].includes(campaign.status) && (
-                <Button variant="outline" disabled={busy} onClick={revertToDraft}>
+                <Button
+                  variant="outline"
+                  pending={busy}
+                  pendingLabel="Reverting…"
+                  onClick={() => void revertToDraft()}
+                >
                   Revert to draft
                 </Button>
               )}
               {campaign && (
-                <Button variant="outline" disabled={busy} onClick={handleDuplicate}>
+                <Button
+                  variant="outline"
+                  pending={busy}
+                  pendingLabel="Duplicating…"
+                  onClick={() => void handleDuplicate()}
+                >
                   Duplicate
                 </Button>
               )}
