@@ -104,6 +104,18 @@ export const bulkContactActionSchema = z.object({
   listId: z.string().uuid().optional(),
 });
 
+export const listContactIdsQuerySchema = z.object({
+  q: z.string().max(200).optional(),
+  status: z.enum(["subscribed", "unsubscribed"]).optional(),
+  listId: z.string().uuid().optional(),
+  limit: z.coerce
+    .number()
+    .int()
+    .min(1)
+    .max(CONTACT_LIMITS.bulkMaxIds)
+    .default(CONTACT_LIMITS.bulkMaxIds),
+});
+
 export const createSuppressionSchema = z.object({
   email: emailSchema,
   reason: z.enum(SUPPRESSION_REASONS),

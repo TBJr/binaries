@@ -12,9 +12,9 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
-  MARKETING_STATUS_OPTIONS,
-  marketingStatus,
-  type MarketingStatus,
+  contactStatusEditOptions,
+  initialContactStatusEdit,
+  type ContactStatusEdit,
 } from "@/lib/contact-status";
 import type { Contact, ContactInput } from "@/lib/recipients-api";
 
@@ -101,11 +101,12 @@ function EditContactForm({
   const [lastName, setLastName] = useState(contact.lastName);
   const [company, setCompany] = useState(contact.company);
   const [phone, setPhone] = useState(contact.phone);
-  const [subscriptionStatus, setSubscriptionStatus] = useState<MarketingStatus>(
-    marketingStatus(contact.subscriptionStatus),
+  const [subscriptionStatus, setSubscriptionStatus] = useState<ContactStatusEdit>(
+    initialContactStatusEdit(contact.subscriptionStatus),
   );
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const statusOptions = contactStatusEditOptions(contact.subscriptionStatus);
 
   const handleSubmit = async () => {
     setSaving(true);
@@ -117,8 +118,10 @@ function EditContactForm({
         lastName,
         company,
         phone,
-        subscriptionStatus,
       };
+      if (subscriptionStatus !== "unchanged") {
+        input.subscriptionStatus = subscriptionStatus;
+      }
       await onSave(input);
       onClose();
     } catch (err) {
@@ -163,9 +166,9 @@ function EditContactForm({
             id="contact-status"
             className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-xs"
             value={subscriptionStatus}
-            onChange={(e) => setSubscriptionStatus(e.target.value as MarketingStatus)}
+            onChange={(e) => setSubscriptionStatus(e.target.value as ContactStatusEdit)}
           >
-            {MARKETING_STATUS_OPTIONS.map((option) => (
+            {statusOptions.map((option) => (
               <option key={option.value} value={option.value}>{option.label}</option>
             ))}
           </select>

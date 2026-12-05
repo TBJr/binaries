@@ -177,6 +177,7 @@ describe("contact CSV import", () => {
       company: "",
       phone: "",
       userId: "user-1",
+      subscriptionStatus: "unknown",
     });
     expect(recordAuditEvent).toHaveBeenCalled();
   });

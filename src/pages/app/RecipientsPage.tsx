@@ -37,20 +37,25 @@ import { Skeleton } from "@/components/ui/skeleton";
 import {
   addContactsToList,
   bulkDeleteContacts,
+  bulkSubscribeContacts,
   bulkUnsubscribeContacts,
   createContact,
   createContactList,
   deleteContact,
+  fetchContactIds,
   fetchContactLists,
   fetchContactStats,
   fetchContacts,
   RecipientsApiError,
+  subscribeContact,
   type Contact,
   type ContactInput,
   type ContactList,
   unsubscribeContact,
   updateContact,
 } from "@/lib/recipients-api";
+
+const PAGE_SIZE = 25;
 
 export function RecipientsPage() {
   const { can, allowListCreation } = useAuthorization();
@@ -60,12 +65,15 @@ export function RecipientsPage() {
   const [loading, setLoading] = useState(true);
   const [fetchKey, setFetchKey] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  const [actionMessage, setActionMessage] = useState<string | null>(null);
   const [page, setPage] = useState(1);
-  const [totalPages, setTotalPages] = useState(1);
+  const [pagination, setPagination] = useState({ page: 1, limit: PAGE_SIZE, total: 0, totalPages: 1 });
   const [q, setQ] = useState("");
+  const [debouncedQ, setDebouncedQ] = useState("");
   const [status, setStatus] = useState<"subscribed" | "unsubscribed" | "">("");
   const [listId, setListId] = useState("");
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [selectionTruncated, setSelectionTruncated] = useState(false);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editing, setEditing] = useState<Contact | null>(null);
   const [pendingDelete, setPendingDelete] = useState<Contact | null>(null);
@@ -76,13 +84,23 @@ export function RecipientsPage() {
   const [addToListContactIds, setAddToListContactIds] = useState<string[]>([]);
   const [addToListError, setAddToListError] = useState<string | null>(null);
 
+  useEffect(() => {
+    const timer = setTimeout(() => setDebouncedQ(q), 250);
+    return () => clearTimeout(timer);
+  }, [q]);
+
+  useEffect(() => {
+    setSelectedIds(new Set());
+    setSelectionTruncated(false);
+  }, [debouncedQ, status, listId]);
+
   const fetchData = useCallback(() => {
     return Promise.all([
       fetchContactStats("all"),
       fetchContacts({
         page,
-        limit: 25,
-        q: q.trim() || undefined,
+        limit: PAGE_SIZE,
+        q: debouncedQ.trim() || undefined,
         status: status || undefined,
         listId: listId || undefined,
         scope: "all",
@@ -91,11 +109,11 @@ export function RecipientsPage() {
     ]).then(([statsRes, contactsRes, listsRes]) => {
       setStats(statsRes.stats);
       setContacts(contactsRes.contacts);
-      setTotalPages(contactsRes.pagination.totalPages);
+      setPagination(contactsRes.pagination);
       setLists(listsRes.lists);
       setError(null);
     });
-  }, [page, q, status, listId]);
+  }, [page, debouncedQ, status, listId]);
 
   const reload = useCallback(() => {
     setFetchKey((key) => key + 1);
@@ -109,6 +127,7 @@ export function RecipientsPage() {
 
   useEffect(() => {
     let cancelled = false;
+    setLoading(true);
     fetchData()
       .catch((err) => {
         if (!cancelled) {
@@ -123,13 +142,20 @@ export function RecipientsPage() {
     };
   }, [fetchData, fetchKey]);
 
-  const allSelected = useMemo(
-    () => {
-      const manageable = contacts.filter((contact) => contact.canManage);
-      return manageable.length > 0 && manageable.every((contact) => selectedIds.has(contact.id));
-    },
-    [contacts, selectedIds],
+  const manageableOnPage = useMemo(
+    () => contacts.filter((contact) => contact.canManage),
+    [contacts],
   );
+
+  const allSelected = useMemo(
+    () =>
+      manageableOnPage.length > 0 &&
+      manageableOnPage.every((contact) => selectedIds.has(contact.id)),
+    [manageableOnPage, selectedIds],
+  );
+
+  const showSelectAllMatching =
+    allSelected && pagination.total > manageableOnPage.length && selectedIds.size < pagination.total;
 
   const handleSave = async (input: ContactInput) => {
     if (editing) {
@@ -170,11 +196,72 @@ export function RecipientsPage() {
       setAddToListOpen(false);
       setAddToListContactIds([]);
       setSelectedIds(new Set());
+      setSelectionTruncated(false);
       reload();
     } catch (err) {
       setAddToListError(err instanceof RecipientsApiError ? err.message : "Could not add to list");
     }
   };
+
+  const selectAllMatching = async () => {
+    setActionMessage(null);
+    try {
+      const result = await fetchContactIds({
+        q: debouncedQ.trim() || undefined,
+        status: status || undefined,
+        listId: listId || undefined,
+        scope: "all",
+      });
+      setSelectedIds(new Set(result.contactIds));
+      setSelectionTruncated(result.truncated);
+      if (result.truncated) {
+        setActionMessage(
+          `Selected the first ${result.contactIds.length} of ${result.total} matching contacts (bulk limit).`,
+        );
+      }
+    } catch (err) {
+      setActionMessage(err instanceof RecipientsApiError ? err.message : "Could not select matching contacts");
+    }
+  };
+
+  const handleBulkSubscribe = async () => {
+    setActionMessage(null);
+    try {
+      const result = await bulkSubscribeContacts(Array.from(selectedIds));
+      const skipped = result.skipped.length;
+      setActionMessage(
+        skipped > 0
+          ? `Subscribed ${result.updated}. Skipped ${skipped} suppressed contact${skipped === 1 ? "" : "s"}.`
+          : `Subscribed ${result.updated} contact${result.updated === 1 ? "" : "s"}.`,
+      );
+      reload();
+    } catch (err) {
+      setActionMessage(err instanceof RecipientsApiError ? err.message : "Subscribe failed");
+    }
+  };
+
+  const handleBulkUnsubscribe = async () => {
+    setActionMessage(null);
+    try {
+      const result = await bulkUnsubscribeContacts(Array.from(selectedIds));
+      setActionMessage(`Unsubscribed ${result.updated} contact${result.updated === 1 ? "" : "s"}.`);
+      reload();
+    } catch (err) {
+      setActionMessage(err instanceof RecipientsApiError ? err.message : "Unsubscribe failed");
+    }
+  };
+
+  const handleSubscribeOne = async (contact: Contact) => {
+    setActionMessage(null);
+    try {
+      await subscribeContact(contact.id);
+      reload();
+    } catch (err) {
+      setActionMessage(err instanceof RecipientsApiError ? err.message : "Subscribe failed");
+    }
+  };
+
+  const canBulkManage = contacts.some((c) => selectedIds.has(c.id) && c.canManage) || selectedIds.size > 0;
 
   return (
     <>
@@ -185,15 +272,28 @@ export function RecipientsPage() {
           description="Manage your contacts and recipient lists."
           actions={
             <>
-              {can("contacts.create") ? <Button onClick={() => { setEditing(null); setDialogOpen(true); }}>
-                <Plus /> Add contact
-              </Button> : null}
-              {can("contacts.import") ? <Button variant="outline" asChild>
-                <Link to="/app/recipients/import/"><Upload /> Import CSV</Link>
-              </Button> : null}
-              {can("lists.create") && allowListCreation ? <Button variant="outline" onClick={() => setListDialogOpen(true)}>
-                <ListPlus /> Create list
-              </Button> : null}
+              {can("contacts.create") ? (
+                <Button
+                  onClick={() => {
+                    setEditing(null);
+                    setDialogOpen(true);
+                  }}
+                >
+                  <Plus /> Add contact
+                </Button>
+              ) : null}
+              {can("contacts.import") ? (
+                <Button variant="outline" asChild>
+                  <Link to="/app/recipients/import/">
+                    <Upload /> Import CSV
+                  </Link>
+                </Button>
+              ) : null}
+              {can("lists.create") && allowListCreation ? (
+                <Button variant="outline" onClick={() => setListDialogOpen(true)}>
+                  <ListPlus /> Create list
+                </Button>
+              ) : null}
             </>
           }
         />
@@ -209,7 +309,10 @@ export function RecipientsPage() {
                 <Input
                   id="contact-search"
                   value={q}
-                  onChange={(e) => { setPage(1); setLoading(true); setQ(e.target.value); }}
+                  onChange={(e) => {
+                    setPage(1);
+                    setQ(e.target.value);
+                  }}
                   placeholder="Email, name, or company"
                 />
               </div>
@@ -221,13 +324,12 @@ export function RecipientsPage() {
                   value={status}
                   onChange={(e) => {
                     setPage(1);
-                    setLoading(true);
                     setStatus(e.target.value as "subscribed" | "unsubscribed" | "");
                   }}
                 >
                   <option value="">All</option>
                   <option value="subscribed">Subscribed</option>
-                  <option value="unsubscribed">Unsubscribed</option>
+                  <option value="unsubscribed">Not subscribed</option>
                 </select>
               </div>
               <div className="space-y-1.5">
@@ -236,11 +338,16 @@ export function RecipientsPage() {
                   id="list-filter"
                   className="flex h-9 w-full min-w-[10rem] rounded-md border border-input bg-transparent px-3 text-sm"
                   value={listId}
-                  onChange={(e) => { setPage(1); setLoading(true); setListId(e.target.value); }}
+                  onChange={(e) => {
+                    setPage(1);
+                    setListId(e.target.value);
+                  }}
                 >
                   <option value="">All lists</option>
                   {lists.map((list) => (
-                    <option key={list.id} value={list.id}>{list.name}</option>
+                    <option key={list.id} value={list.id}>
+                      {list.name}
+                    </option>
                   ))}
                 </select>
               </div>
@@ -248,28 +355,88 @@ export function RecipientsPage() {
 
             {selectedIds.size > 0 ? (
               <div className="flex flex-wrap items-center gap-2 rounded-md border border-border bg-muted/30 px-3 py-2 text-sm">
-                <span>{selectedIds.size} selected</span>
+                <span>
+                  {selectedIds.size} selected
+                  {selectionTruncated ? " (capped)" : ""}
+                </span>
                 <Button size="sm" variant="outline" onClick={() => openAddToListDialog(Array.from(selectedIds))}>
                   Add to list
                 </Button>
-                {contacts.some((c) => selectedIds.has(c.id) && c.canManage) ? <Button size="sm" variant="outline" onClick={() => void bulkUnsubscribeContacts(Array.from(selectedIds)).then(reload)}>
-                  Unsubscribe
-                </Button> : null}
-                {contacts.some((c) => selectedIds.has(c.id) && c.canManage) ? <Button size="sm" variant="destructive" onClick={() => void bulkDeleteContacts(Array.from(selectedIds)).then(reload)}>
-                  Delete
-                </Button> : null}
+                {canBulkManage ? (
+                  <Button size="sm" variant="outline" onClick={() => void handleBulkSubscribe()}>
+                    Subscribe
+                  </Button>
+                ) : null}
+                {canBulkManage ? (
+                  <Button size="sm" variant="outline" onClick={() => void handleBulkUnsubscribe()}>
+                    Unsubscribe
+                  </Button>
+                ) : null}
+                {canBulkManage ? (
+                  <Button
+                    size="sm"
+                    variant="destructive"
+                    onClick={() => void bulkDeleteContacts(Array.from(selectedIds)).then(reload)}
+                  >
+                    Delete
+                  </Button>
+                ) : null}
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => {
+                    setSelectedIds(new Set());
+                    setSelectionTruncated(false);
+                  }}
+                >
+                  Clear selection
+                </Button>
               </div>
             ) : null}
 
+            {showSelectAllMatching ? (
+              <div className="rounded-md border border-dashed px-3 py-2 text-sm text-muted-foreground">
+                All {manageableOnPage.length} contacts on this page are selected.{" "}
+                <button type="button" className="font-medium text-foreground underline" onClick={() => void selectAllMatching()}>
+                  Select all {pagination.total} matching contacts
+                </button>
+              </div>
+            ) : null}
+
+            {actionMessage ? <p className="text-sm text-muted-foreground">{actionMessage}</p> : null}
+
             {loading ? (
-              <div className="space-y-2">{Array.from({ length: 5 }).map((_, i) => <Skeleton key={i} className="h-10 w-full" />)}</div>
+              <div className="space-y-2">
+                {Array.from({ length: 5 }).map((_, i) => (
+                  <Skeleton key={i} className="h-10 w-full" />
+                ))}
+              </div>
             ) : error ? (
               <p className="text-sm text-destructive">{error}</p>
             ) : contacts.length === 0 ? (
               <EmptyState
                 title={q || status || listId ? "No matching recipients" : "No recipients yet"}
-                description={q || status || listId ? "Try changing or clearing your filters." : "Add a contact or import a CSV to get started."}
-                action={q || status || listId ? <Button variant="outline" onClick={() => { setQ(""); setStatus(""); setListId(""); setPage(1); }}>Clear filters</Button> : undefined}
+                description={
+                  q || status || listId
+                    ? "Try changing or clearing your filters."
+                    : "Add a contact or import a CSV to get started."
+                }
+                action={
+                  q || status || listId ? (
+                    <Button
+                      variant="outline"
+                      onClick={() => {
+                        setQ("");
+                        setDebouncedQ("");
+                        setStatus("");
+                        setListId("");
+                        setPage(1);
+                      }}
+                    >
+                      Clear filters
+                    </Button>
+                  ) : undefined
+                }
               />
             ) : (
               <ContactsTable
@@ -283,24 +450,50 @@ export function RecipientsPage() {
                     else next.add(id);
                     return next;
                   });
+                  setSelectionTruncated(false);
                 }}
                 onToggleSelectAll={() => {
-                  if (allSelected) setSelectedIds(new Set());
-                  else setSelectedIds(new Set(contacts.filter((c) => c.canManage).map((c) => c.id)));
+                  if (allSelected) {
+                    setSelectedIds(new Set());
+                    setSelectionTruncated(false);
+                  } else {
+                    setSelectedIds(new Set(manageableOnPage.map((c) => c.id)));
+                    setSelectionTruncated(false);
+                  }
                 }}
                 allSelected={allSelected}
-                onEdit={(contact) => { setEditing(contact); setDialogOpen(true); }}
+                onEdit={(contact) => {
+                  setEditing(contact);
+                  setDialogOpen(true);
+                }}
                 onDelete={setPendingDelete}
+                onSubscribe={(contact) => void handleSubscribeOne(contact)}
                 onUnsubscribe={(contact) => void unsubscribeContact(contact.id).then(reload)}
                 onAddToList={(contact) => openAddToListDialog([contact.id])}
               />
             )}
 
-            {totalPages > 1 ? (
-              <div className="flex items-center justify-between pt-2">
-                <Button variant="outline" size="sm" disabled={page <= 1} onClick={() => { setLoading(true); setPage((p) => p - 1); }}>Previous</Button>
-                <span className="text-sm text-muted-foreground">Page {page} of {totalPages}</span>
-                <Button variant="outline" size="sm" disabled={page >= totalPages} onClick={() => { setLoading(true); setPage((p) => p + 1); }}>Next</Button>
+            {pagination.total > 0 ? (
+              <div className="flex items-center justify-between gap-3 pt-2">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={page <= 1 || loading}
+                  onClick={() => setPage((p) => Math.max(1, p - 1))}
+                >
+                  Previous
+                </Button>
+                <span className="text-sm text-muted-foreground">
+                  Page {pagination.page} of {pagination.totalPages} · {pagination.total} contacts
+                </span>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={page >= pagination.totalPages || loading}
+                  onClick={() => setPage((p) => p + 1)}
+                >
+                  Next
+                </Button>
               </div>
             ) : null}
           </CardContent>
@@ -314,25 +507,32 @@ export function RecipientsPage() {
           <AlertDialogHeader>
             <AlertDialogTitle>Delete contact?</AlertDialogTitle>
             <AlertDialogDescription>
-              This contact will be removed from your contact database. Suppression records for compliance are retained separately.
+              This contact will be removed from your contact database. Suppression records for compliance are retained
+              separately.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction variant="destructive" onClick={() => void confirmDelete()}>Delete contact</AlertDialogAction>
+            <AlertDialogAction variant="destructive" onClick={() => void confirmDelete()}>
+              Delete contact
+            </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
 
       <Dialog open={listDialogOpen} onOpenChange={setListDialogOpen}>
         <DialogContent>
-          <DialogHeader><DialogTitle>Create list</DialogTitle></DialogHeader>
+          <DialogHeader>
+            <DialogTitle>Create list</DialogTitle>
+          </DialogHeader>
           <div className="space-y-1.5">
             <Label htmlFor="new-list-name">List name</Label>
             <Input id="new-list-name" value={newListName} onChange={(e) => setNewListName(e.target.value)} />
           </div>
           <DialogFooter>
-            <Button onClick={() => void handleCreateList()} disabled={!newListName.trim()}>Create</Button>
+            <Button onClick={() => void handleCreateList()} disabled={!newListName.trim()}>
+              Create
+            </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
@@ -363,16 +563,17 @@ export function RecipientsPage() {
             aria-label="Select list"
           >
             <option value="">Select a list</option>
-            {lists.filter((list) => list.canAddContacts).map((list) => (
-              <option key={list.id} value={list.id}>{list.name}</option>
-            ))}
+            {lists
+              .filter((list) => list.canAddContacts)
+              .map((list) => (
+                <option key={list.id} value={list.id}>
+                  {list.name}
+                </option>
+              ))}
           </select>
           {addToListError ? <p className="text-sm text-destructive">{addToListError}</p> : null}
           <DialogFooter>
-            <Button
-              onClick={() => void handleBulkAddToList()}
-              disabled={!targetListId || addToListContactIds.length === 0}
-            >
+            <Button onClick={() => void handleBulkAddToList()} disabled={!targetListId || addToListContactIds.length === 0}>
               Add to list
             </Button>
           </DialogFooter>

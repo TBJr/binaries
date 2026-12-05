@@ -1,4 +1,4 @@
-import { MoreHorizontal, Pencil, Trash2, UserMinus } from "lucide-react";
+import { MoreHorizontal, Pencil, Trash2, UserMinus, UserPlus } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -37,6 +37,7 @@ type ContactsTableProps = {
   onEdit?: (contact: Contact) => void;
   onDelete?: (contact: Contact) => void;
   onUnsubscribe?: (contact: Contact) => void;
+  onSubscribe?: (contact: Contact) => void;
   onAddToList?: (contact: Contact) => void;
   showActions?: boolean;
   selectable?: boolean | ((contact: Contact) => boolean);
@@ -51,6 +52,7 @@ export function ContactsTable({
   onEdit,
   onDelete,
   onUnsubscribe,
+  onSubscribe,
   onAddToList,
   showActions = true,
   selectable = true,
@@ -106,6 +108,11 @@ export function ContactsTable({
                   {onAddToList && contact.canAddToList ? (
                     <DropdownMenuItem onClick={() => onAddToList(contact)}>
                       Add to list
+                    </DropdownMenuItem>
+                  ) : null}
+                  {contact.canManage && onSubscribe && contact.subscriptionStatus !== "subscribed" ? (
+                    <DropdownMenuItem onClick={() => onSubscribe(contact)}>
+                      <UserPlus className="size-4" /> Subscribe
                     </DropdownMenuItem>
                   ) : null}
                   {contact.canManage && onUnsubscribe && contact.subscriptionStatus !== "unsubscribed" ? (
@@ -186,6 +193,11 @@ export function ContactsTable({
                   {onAddToList && contact.canAddToList ? (
                     <DropdownMenuItem onClick={() => onAddToList(contact)}>
                       Add to list
+                    </DropdownMenuItem>
+                  ) : null}
+                  {contact.canManage && onSubscribe && contact.subscriptionStatus !== "subscribed" ? (
+                    <DropdownMenuItem onClick={() => onSubscribe(contact)}>
+                      <UserPlus className="size-4" /> Subscribe
                     </DropdownMenuItem>
                   ) : null}
                   {contact.canManage && onUnsubscribe && contact.subscriptionStatus !== "unsubscribed" ? (

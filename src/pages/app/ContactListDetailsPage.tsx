@@ -34,6 +34,8 @@ export function ContactListDetailsPage() {
   const [list, setList] = useState<ContactList | null>(null);
   const [contacts, setContacts] = useState<Contact[]>([]);
   const [loading, setLoading] = useState(true);
+  const [page, setPage] = useState(1);
+  const [pagination, setPagination] = useState({ page: 1, limit: 25, total: 0, totalPages: 1 });
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [addOpen, setAddOpen] = useState(false);
   const [pickerContacts, setPickerContacts] = useState<Contact[]>([]);
@@ -44,15 +46,17 @@ export function ContactListDetailsPage() {
 
   const refresh = useCallback(() => {
     if (!listId) return Promise.resolve();
-    return fetchListDetail(listId).then((res) => {
+    return fetchListDetail(listId, page, 25).then((res) => {
       setList(res.list);
       setContacts(res.contacts);
+      setPagination(res.pagination);
     });
-  }, [listId]);
+  }, [listId, page]);
 
   useEffect(() => {
     if (!listId) return;
     let cancelled = false;
+    setLoading(true);
     refresh()
       .catch(() => undefined)
       .finally(() => {
@@ -152,7 +156,7 @@ export function ContactListDetailsPage() {
           </label>
         ) : null}
         <Card>
-          <CardContent className="p-0 sm:p-0">
+          <CardContent className="space-y-4 p-0 sm:p-0">
             {loading ? <Skeleton className="h-40 w-full" /> : (
               <ContactsTable
                 contacts={contacts}
@@ -172,6 +176,29 @@ export function ContactListDetailsPage() {
                 showActions={false}
               />
             )}
+            {!loading && pagination.total > 0 ? (
+              <div className="flex items-center justify-between gap-3 px-4 pb-4">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={page <= 1}
+                  onClick={() => setPage((current) => Math.max(1, current - 1))}
+                >
+                  Previous
+                </Button>
+                <span className="text-sm text-muted-foreground">
+                  Page {pagination.page} of {pagination.totalPages} · {pagination.total} contacts
+                </span>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={page >= pagination.totalPages}
+                  onClick={() => setPage((current) => current + 1)}
+                >
+                  Next
+                </Button>
+              </div>
+            ) : null}
           </CardContent>
         </Card>
       </AppPageContainer>
