@@ -5,6 +5,7 @@ import { AppPageContainer } from "@/components/shared/AppPageContainer";
 import { PageHeader } from "@/components/shared/PageHeader";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
 import { useAuthorization } from "@/lib/authorization";
 import { listIndividualSends, type IndividualSend } from "@/lib/mail-api";
 
@@ -24,10 +25,15 @@ export function HistoryPage() {
   const [rows, setRows] = useState<IndividualSend[]>([]);
   const [totalPages, setTotalPages] = useState(1);
   const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    if (!loaded || !allowed) return;
+    if (!loaded || !allowed) {
+      setLoading(false);
+      return;
+    }
     let cancelled = false;
+    setLoading(true);
     listIndividualSends(page)
       .then((result) => {
         if (cancelled) return;
@@ -37,6 +43,9 @@ export function HistoryPage() {
       })
       .catch(() => {
         if (!cancelled) setError("Sending history could not be loaded.");
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
       });
     return () => {
       cancelled = true;
@@ -51,42 +60,73 @@ export function HistoryPage() {
           title="Sending history"
           description="Individual messages submitted through the outgoing mail server. Acceptance is not the same as inbox delivery. Campaign simulation results are not listed here."
         />
-        {!loaded ? <p className="text-sm text-muted-foreground">Loading…</p> : null}
+        {!loaded ? <Skeleton className="h-24 w-full" /> : null}
         {loaded && !allowed ? (
           <p className="text-sm text-muted-foreground">You do not have permission to view individual send records.</p>
         ) : null}
-        {error ? <p className="text-sm text-destructive">{error}</p> : null}
-        <ul className="space-y-3">
-          {rows.map((row) => (
-            <li key={row.id} className="space-y-2 rounded-lg border border-border p-4">
-              <div className="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
-                <div className="min-w-0">
-                  <p className="truncate font-medium">{row.subject}</p>
-                  <p className="truncate text-sm text-muted-foreground">{row.to.join(", ")}</p>
-                </div>
-                <Badge variant={row.status === "accepted" ? "secondary" : "outline"}>{STATUS_LABEL[row.status]}</Badge>
-              </div>
-              <p className="text-sm wrap-break-word text-muted-foreground">{row.note}</p>
-              <p className="text-xs text-muted-foreground">
-                {new Date(row.createdAt).toLocaleString()} · Sent copy: {row.sentCopyStatus ?? "not recorded"}
-                {row.bccCount > 0 ? ` · Bcc: ${row.bccCount}` : ""}
-              </p>
-            </li>
-          ))}
-        </ul>
-        {loaded && allowed && rows.length === 0 && !error ? (
-          <p className="text-sm text-muted-foreground">No individual messages have been submitted yet.</p>
+        {error ? (
+          <p className="text-sm text-destructive" role="alert">
+            {error}
+          </p>
         ) : null}
-        {totalPages > 1 ? (
-          <div className="flex items-center justify-between gap-2">
-            <Button type="button" variant="outline" size="sm" disabled={page <= 1} onClick={() => setPage((value) => value - 1)}>
-              Previous
-            </Button>
-            <span className="text-xs text-muted-foreground">Page {page} of {totalPages}</span>
-            <Button type="button" variant="outline" size="sm" disabled={page >= totalPages} onClick={() => setPage((value) => value + 1)}>
-              Next
-            </Button>
+        {loaded && allowed && loading ? (
+          <div className="space-y-3">
+            {Array.from({ length: 4 }).map((_, index) => (
+              <Skeleton key={index} className="h-28 w-full" />
+            ))}
           </div>
+        ) : null}
+        {loaded && allowed && !loading ? (
+          <>
+            <ul className="space-y-3">
+              {rows.map((row) => (
+                <li key={row.id} className="space-y-2 rounded-lg border border-border p-4">
+                  <div className="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+                    <div className="min-w-0">
+                      <p className="truncate font-medium">{row.subject}</p>
+                      <p className="truncate text-sm text-muted-foreground">{row.to.join(", ")}</p>
+                    </div>
+                    <Badge variant={row.status === "accepted" ? "secondary" : "outline"}>
+                      {STATUS_LABEL[row.status]}
+                    </Badge>
+                  </div>
+                  <p className="text-sm wrap-break-word text-muted-foreground">{row.note}</p>
+                  <p className="text-xs text-muted-foreground">
+                    {new Date(row.createdAt).toLocaleString()} · Sent copy: {row.sentCopyStatus ?? "not recorded"}
+                    {row.bccCount > 0 ? ` · Bcc: ${row.bccCount}` : ""}
+                  </p>
+                </li>
+              ))}
+            </ul>
+            {rows.length === 0 && !error ? (
+              <p className="text-sm text-muted-foreground">No individual messages have been submitted yet.</p>
+            ) : null}
+            {totalPages > 1 ? (
+              <div className="flex items-center justify-between gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={page <= 1 || loading}
+                  onClick={() => setPage((value) => value - 1)}
+                >
+                  Previous
+                </Button>
+                <span className="text-xs text-muted-foreground">
+                  Page {page} of {totalPages}
+                </span>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={page >= totalPages || loading}
+                  onClick={() => setPage((value) => value + 1)}
+                >
+                  Next
+                </Button>
+              </div>
+            ) : null}
+          </>
         ) : null}
       </AppPageContainer>
     </>

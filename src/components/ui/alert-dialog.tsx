@@ -146,16 +146,37 @@ function AlertDialogAction({
   className,
   variant = "default",
   size = "default",
+  pending = false,
+  pendingLabel,
+  disabled,
+  children,
   ...props
 }: React.ComponentProps<typeof AlertDialogPrimitive.Action> &
-  Pick<React.ComponentProps<typeof Button>, "variant" | "size">) {
+  Pick<React.ComponentProps<typeof Button>, "variant" | "size" | "pending" | "pendingLabel">) {
+  if (pending) {
+    return (
+      <Button
+        variant={variant}
+        size={size}
+        className={className}
+        pending
+        pendingLabel={pendingLabel}
+        disabled
+      >
+        {children}
+      </Button>
+    )
+  }
+
   return (
-    <Button variant={variant} size={size} asChild>
+    <Button variant={variant} size={size} asChild disabled={disabled}>
       <AlertDialogPrimitive.Action
         data-slot="alert-dialog-action"
         className={cn(className)}
         {...props}
-      />
+      >
+        {children}
+      </AlertDialogPrimitive.Action>
     </Button>
   )
 }
@@ -164,14 +185,16 @@ function AlertDialogCancel({
   className,
   variant = "outline",
   size = "default",
+  disabled,
   ...props
 }: React.ComponentProps<typeof AlertDialogPrimitive.Cancel> &
   Pick<React.ComponentProps<typeof Button>, "variant" | "size">) {
   return (
-    <Button variant={variant} size={size} asChild>
+    <Button variant={variant} size={size} asChild disabled={disabled}>
       <AlertDialogPrimitive.Cancel
         data-slot="alert-dialog-cancel"
         className={cn(className)}
+        disabled={disabled}
         {...props}
       />
     </Button>

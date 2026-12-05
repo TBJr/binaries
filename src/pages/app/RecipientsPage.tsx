@@ -33,6 +33,8 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useAuthorization } from "@/lib/authorization";
+import { useAsyncAction } from "@/hooks/useAsyncAction";
+import { useAppNotice } from "@/components/notices/AppNotice";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   addContactsToList,
@@ -64,6 +66,12 @@ type SelectionState =
 
 export function RecipientsPage() {
   const { can, allowListCreation } = useAuthorization();
+  const { notify } = useAppNotice();
+  const bulkAction = useAsyncAction("Bulk action failed");
+  const deleteAction = useAsyncAction("Could not delete contact");
+  const createListAction = useAsyncAction("Could not create list");
+  const addToListAction = useAsyncAction("Could not add to list");
+  const rowAction = useAsyncAction("Subscribe failed");
   const [stats, setStats] = useState<Awaited<ReturnType<typeof fetchContactStats>>["stats"] | null>(null);
   const [contacts, setContacts] = useState<Contact[]>([]);
   const [lists, setLists] = useState<ContactList[]>([]);
@@ -87,7 +95,9 @@ export function RecipientsPage() {
   const [targetListId, setTargetListId] = useState("");
   const [addToListTarget, setAddToListTarget] = useState<BulkContactTarget | null>(null);
   const [addToListCount, setAddToListCount] = useState(0);
-  const [addToListError, setAddToListError] = useState<string | null>(null);
+  const [bulkPendingLabel, setBulkPendingLabel] = useState("Working…");
+  const actionsBusy =
+    bulkAction.pending || deleteAction.pending || createListAction.pending || addToListAction.pending || rowAction.pending;
 
   useEffect(() => {
     const timer = setTimeout(() => setDebouncedQ(q), 250);
@@ -196,15 +206,25 @@ export function RecipientsPage() {
 
   const confirmDelete = async () => {
     if (!pendingDelete) return;
-    await deleteContact(pendingDelete.id);
+    const result = await deleteAction.run(() => deleteContact(pendingDelete.id));
+    if (!result.ok) {
+      if (!result.skipped) setActionMessage(result.error);
+      return;
+    }
     setPendingDelete(null);
+    notify({ tone: "success", message: "Contact deleted." });
     reload();
   };
 
   const handleCreateList = async () => {
-    await createContactList({ name: newListName });
+    const result = await createListAction.run(() => createContactList({ name: newListName }));
+    if (!result.ok) {
+      if (!result.skipped) setActionMessage(result.error);
+      return;
+    }
     setListDialogOpen(false);
     setNewListName("");
+    notify({ tone: "success", message: "List created." });
     reload();
   };
 
@@ -213,27 +233,26 @@ export function RecipientsPage() {
     setAddToListTarget(target);
     setAddToListCount(count);
     setTargetListId("");
-    setAddToListError(null);
+    addToListAction.clearError();
     setAddToListOpen(true);
   };
 
   const handleBulkAddToList = async () => {
     if (!targetListId || !addToListTarget) return;
-    setAddToListError(null);
-    try {
-      const result = await addContactsToList(targetListId, addToListTarget);
-      setAddToListOpen(false);
-      setAddToListTarget(null);
-      setAddToListCount(0);
-      clearSelection();
-      setActionMessage(
-        `Added ${result.added} contact${result.added === 1 ? "" : "s"} to the list` +
-          (typeof result.skipped === "number" && result.skipped > 0 ? ` (${result.skipped} already members).` : "."),
-      );
-      reload();
-    } catch (err) {
-      setAddToListError(err instanceof RecipientsApiError ? err.message : "Could not add to list");
-    }
+    const result = await addToListAction.run(() => addContactsToList(targetListId, addToListTarget));
+    if (!result.ok) return;
+    setAddToListOpen(false);
+    setAddToListTarget(null);
+    setAddToListCount(0);
+    clearSelection();
+    const added = result.value.added;
+    const skipped = typeof result.value.skipped === "number" ? result.value.skipped : 0;
+    const message =
+      `Added ${added} contact${added === 1 ? "" : "s"} to the list` +
+      (skipped > 0 ? ` (${skipped} already members).` : ".");
+    setActionMessage(message);
+    notify({ tone: "success", message });
+    reload();
   };
 
   const selectAllMatching = () => {
@@ -245,57 +264,77 @@ export function RecipientsPage() {
     const target = bulkTarget();
     if (!target) return;
     setActionMessage(null);
-    try {
-      const result = await bulkSubscribeContacts(target);
-      const skipped = Array.isArray(result.skipped) ? result.skipped.length : (result.skipped ?? 0);
-      setActionMessage(
-        skipped > 0
-          ? `Subscribed ${result.updated}. Skipped ${skipped} suppressed contact${skipped === 1 ? "" : "s"}.`
-          : `Subscribed ${result.updated} contact${result.updated === 1 ? "" : "s"}.`,
-      );
-      clearSelection();
-      reload();
-    } catch (err) {
-      setActionMessage(err instanceof RecipientsApiError ? err.message : "Subscribe failed");
+    setBulkPendingLabel("Subscribing…");
+    const result = await bulkAction.run(() => bulkSubscribeContacts(target));
+    if (!result.ok) {
+      if (!result.skipped) setActionMessage(result.error);
+      return;
     }
+    const skipped = Array.isArray(result.value.skipped)
+      ? result.value.skipped.length
+      : (result.value.skipped ?? 0);
+    const message =
+      skipped > 0
+        ? `Subscribed ${result.value.updated}. Skipped ${skipped} suppressed contact${skipped === 1 ? "" : "s"}.`
+        : `Subscribed ${result.value.updated} contact${result.value.updated === 1 ? "" : "s"}.`;
+    setActionMessage(message);
+    notify({ tone: "success", message });
+    clearSelection();
+    reload();
   };
 
   const handleBulkUnsubscribe = async () => {
     const target = bulkTarget();
     if (!target) return;
     setActionMessage(null);
-    try {
-      const result = await bulkUnsubscribeContacts(target);
-      setActionMessage(`Unsubscribed ${result.updated} contact${result.updated === 1 ? "" : "s"}.`);
-      clearSelection();
-      reload();
-    } catch (err) {
-      setActionMessage(err instanceof RecipientsApiError ? err.message : "Unsubscribe failed");
+    setBulkPendingLabel("Unsubscribing…");
+    const result = await bulkAction.run(() => bulkUnsubscribeContacts(target));
+    if (!result.ok) {
+      if (!result.skipped) setActionMessage(result.error);
+      return;
     }
+    const message = `Unsubscribed ${result.value.updated} contact${result.value.updated === 1 ? "" : "s"}.`;
+    setActionMessage(message);
+    notify({ tone: "success", message });
+    clearSelection();
+    reload();
   };
 
   const handleBulkDelete = async () => {
     const target = bulkTarget();
     if (!target) return;
     setActionMessage(null);
-    try {
-      const result = await bulkDeleteContacts(target);
-      setActionMessage(`Deleted ${result.deleted} contact${result.deleted === 1 ? "" : "s"}.`);
-      clearSelection();
-      reload();
-    } catch (err) {
-      setActionMessage(err instanceof RecipientsApiError ? err.message : "Delete failed");
+    setBulkPendingLabel("Deleting…");
+    const result = await bulkAction.run(() => bulkDeleteContacts(target));
+    if (!result.ok) {
+      if (!result.skipped) setActionMessage(result.error);
+      return;
     }
+    const message = `Deleted ${result.value.deleted} contact${result.value.deleted === 1 ? "" : "s"}.`;
+    setActionMessage(message);
+    notify({ tone: "success", message });
+    clearSelection();
+    reload();
   };
 
   const handleSubscribeOne = async (contact: Contact) => {
     setActionMessage(null);
-    try {
-      await subscribeContact(contact.id);
-      reload();
-    } catch (err) {
-      setActionMessage(err instanceof RecipientsApiError ? err.message : "Subscribe failed");
+    const result = await rowAction.run(() => subscribeContact(contact.id));
+    if (!result.ok) {
+      if (!result.skipped) setActionMessage(result.error);
+      return;
     }
+    reload();
+  };
+
+  const handleUnsubscribeOne = async (contact: Contact) => {
+    setActionMessage(null);
+    const result = await rowAction.run(() => unsubscribeContact(contact.id));
+    if (!result.ok) {
+      if (!result.skipped) setActionMessage(result.error);
+      return;
+    }
+    reload();
   };
 
   const canBulkManage = matchingMode || selectedIds.size > 0;
@@ -399,6 +438,7 @@ export function RecipientsPage() {
                 <Button
                   size="sm"
                   variant="outline"
+                  disabled={actionsBusy}
                   onClick={() => {
                     const target = bulkTarget();
                     if (target) openAddToListDialog(target, selectedCount);
@@ -407,21 +447,42 @@ export function RecipientsPage() {
                   Add to list
                 </Button>
                 {canBulkManage ? (
-                  <Button size="sm" variant="outline" onClick={() => void handleBulkSubscribe()}>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    pending={bulkAction.pending && bulkPendingLabel === "Subscribing…"}
+                    pendingLabel="Subscribing…"
+                    disabled={actionsBusy}
+                    onClick={() => void handleBulkSubscribe()}
+                  >
                     Subscribe
                   </Button>
                 ) : null}
                 {canBulkManage ? (
-                  <Button size="sm" variant="outline" onClick={() => void handleBulkUnsubscribe()}>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    pending={bulkAction.pending && bulkPendingLabel === "Unsubscribing…"}
+                    pendingLabel="Unsubscribing…"
+                    disabled={actionsBusy}
+                    onClick={() => void handleBulkUnsubscribe()}
+                  >
                     Unsubscribe
                   </Button>
                 ) : null}
                 {canBulkManage ? (
-                  <Button size="sm" variant="destructive" onClick={() => void handleBulkDelete()}>
+                  <Button
+                    size="sm"
+                    variant="destructive"
+                    pending={bulkAction.pending && bulkPendingLabel === "Deleting…"}
+                    pendingLabel="Deleting…"
+                    disabled={actionsBusy}
+                    onClick={() => void handleBulkDelete()}
+                  >
                     Delete
                   </Button>
                 ) : null}
-                <Button size="sm" variant="ghost" onClick={clearSelection}>
+                <Button size="sm" variant="ghost" disabled={actionsBusy} onClick={clearSelection}>
                   Clear selection
                 </Button>
               </div>
@@ -501,7 +562,7 @@ export function RecipientsPage() {
                 }}
                 onDelete={setPendingDelete}
                 onSubscribe={(contact) => void handleSubscribeOne(contact)}
-                onUnsubscribe={(contact) => void unsubscribeContact(contact.id).then(reload)}
+                onUnsubscribe={(contact) => void handleUnsubscribeOne(contact)}
                 onAddToList={(contact) => openAddToListDialog({ contactIds: [contact.id] }, 1)}
               />
             )}
@@ -545,8 +606,16 @@ export function RecipientsPage() {
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction variant="destructive" onClick={() => void confirmDelete()}>
+            <AlertDialogCancel disabled={deleteAction.pending}>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              variant="destructive"
+              pending={deleteAction.pending}
+              pendingLabel="Deleting…"
+              onClick={(event) => {
+                event.preventDefault();
+                void confirmDelete();
+              }}
+            >
               Delete contact
             </AlertDialogAction>
           </AlertDialogFooter>
@@ -562,8 +631,18 @@ export function RecipientsPage() {
             <Label htmlFor="new-list-name">List name</Label>
             <Input id="new-list-name" value={newListName} onChange={(e) => setNewListName(e.target.value)} />
           </div>
+          {createListAction.error ? (
+            <p className="text-sm text-destructive" role="alert">
+              {createListAction.error}
+            </p>
+          ) : null}
           <DialogFooter>
-            <Button onClick={() => void handleCreateList()} disabled={!newListName.trim()}>
+            <Button
+              onClick={() => void handleCreateList()}
+              disabled={!newListName.trim()}
+              pending={createListAction.pending}
+              pendingLabel="Creating…"
+            >
               Create
             </Button>
           </DialogFooter>
@@ -577,7 +656,7 @@ export function RecipientsPage() {
           if (!open) {
             setAddToListTarget(null);
             setAddToListCount(0);
-            setAddToListError(null);
+            addToListAction.clearError();
           }
         }}
       >
@@ -595,6 +674,7 @@ export function RecipientsPage() {
             value={targetListId}
             onChange={(e) => setTargetListId(e.target.value)}
             aria-label="Select list"
+            disabled={addToListAction.pending}
           >
             <option value="">Select a list</option>
             {lists
@@ -605,9 +685,18 @@ export function RecipientsPage() {
                 </option>
               ))}
           </select>
-          {addToListError ? <p className="text-sm text-destructive">{addToListError}</p> : null}
+          {addToListAction.error ? (
+            <p className="text-sm text-destructive" role="alert">
+              {addToListAction.error}
+            </p>
+          ) : null}
           <DialogFooter>
-            <Button onClick={() => void handleBulkAddToList()} disabled={!targetListId || !addToListTarget}>
+            <Button
+              onClick={() => void handleBulkAddToList()}
+              disabled={!targetListId || !addToListTarget}
+              pending={addToListAction.pending}
+              pendingLabel="Adding…"
+            >
               Add to list
             </Button>
           </DialogFooter>
