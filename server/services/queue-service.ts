@@ -1,4 +1,4 @@
-import { and, desc, eq, ilike, sql } from "drizzle-orm";
+import { and, desc, eq, ilike, isNull, sql } from "drizzle-orm";
 
 import type { Database } from "../db/index.js";
 import {
@@ -26,7 +26,10 @@ import {
   cancelPendingJobsForCampaign,
   publishPendingDeliveryJobs,
 } from "./queue-reconciliation.js";
-import { readWorkerHeartbeat } from "./worker-heartbeat.js";
+import {
+  readDispatcherHeartbeat,
+  readWorkerHeartbeat,
+} from "./worker-heartbeat.js";
 import type { CampaignStatus } from "../validation/campaigns.js";
 
 const ENQUEUEABLE_STATUSES: CampaignStatus[] = ["ready", "scheduled"];
@@ -88,9 +91,10 @@ export async function getQueueOverview(db: Database, userId: string) {
   }
 
   const queueEnv = loadQueueEnv();
-  const [dailyUsage, worker] = await Promise.all([
+  const [dailyUsage, worker, dispatcher] = await Promise.all([
     getDailySendUsage(queueEnv),
     readWorkerHeartbeat(queueEnv),
+    readDispatcherHeartbeat(queueEnv),
   ]);
 
   return {
@@ -100,6 +104,7 @@ export async function getQueueOverview(db: Database, userId: string) {
     dailySendCap: queueEnv.QUEUE_DAILY_SEND_CAP,
     dailySendUsage: dailyUsage,
     worker,
+    dispatcher,
   };
 }
 
@@ -220,11 +225,41 @@ export async function enqueueCampaignForSimulation(
           eq(deliveryJobs.queueGeneration, campaign.queueGeneration),
         ),
       );
+
+    let recoveredPending = 0;
+    if (!campaign.queuePaused) {
+      const orphaned = await db
+        .select({ count: sql<number>`count(*)::int` })
+        .from(deliveryJobs)
+        .where(
+          and(
+            eq(deliveryJobs.campaignId, campaignId),
+            eq(deliveryJobs.queueGeneration, campaign.queueGeneration),
+            eq(deliveryJobs.status, "pending"),
+            isNull(deliveryJobs.bullmqJobId),
+          ),
+        );
+      const orphanCount = orphaned[0]?.count ?? 0;
+      if (orphanCount > 0) {
+        const published = await publishPendingDeliveryJobs(db, campaignId);
+        recoveredPending = published.published;
+        const dispatchQueue = getCampaignDispatchQueue();
+        await dispatchQueue.add(
+          "dispatch",
+          { campaignId },
+          {
+            jobId: campaignDispatchBullmqJobId(campaignId, campaign.queueGeneration, Date.now()),
+          },
+        );
+      }
+    }
+
     return {
       campaign,
       created: 0,
       totalJobs: existing[0]?.count ?? 0,
       idempotent: true,
+      recoveredPending,
     };
   }
 
@@ -338,12 +373,19 @@ export async function enqueueCampaignForSimulation(
     },
   );
 
+  let publishedPending = 0;
+  if (delay === 0) {
+    const published = await publishPendingDeliveryJobs(db, campaignId);
+    publishedPending = published.published;
+  }
+
   const refreshed = await getCampaignById(db, userId, campaignId);
   return {
     campaign: refreshed,
     created: createdJobs,
     totalJobs: createdJobs,
     idempotent: false,
+    publishedPending,
     eligibilitySummary: summary,
   };
 }
@@ -644,21 +686,31 @@ export async function retryDeliveryJob(
     .limit(1);
 
   if (!job) return null;
-  if (!["simulation_failed", "send_failed", "retry_wait"].includes(job.status)) {
+  if (!["simulation_failed", "send_failed", "retry_wait", "pending"].includes(job.status)) {
     throw new Error("NOT_RETRYABLE");
   }
 
-  await db
-    .update(deliveryJobs)
-    .set({
-      status: "pending",
-      bullmqJobId: null,
-      updatedAt: new Date(),
-      finishedAt: null,
-    })
-    .where(eq(deliveryJobs.id, jobId));
+  if (job.status !== "pending") {
+    await db
+      .update(deliveryJobs)
+      .set({
+        status: "pending",
+        bullmqJobId: null,
+        updatedAt: new Date(),
+        finishedAt: null,
+      })
+      .where(eq(deliveryJobs.id, jobId));
+  } else if (job.bullmqJobId) {
+    await db
+      .update(deliveryJobs)
+      .set({
+        bullmqJobId: null,
+        updatedAt: new Date(),
+      })
+      .where(eq(deliveryJobs.id, jobId));
+  }
 
-  await publishPendingDeliveryJobs(db, job.campaignId, 1);
+  await publishPendingDeliveryJobs(db, job.campaignId, 1, { jobIds: [jobId] });
 
   await recordQueueEvent(db, {
     campaignId: job.campaignId,
@@ -705,9 +757,10 @@ export async function getCampaignQueueSummary(db: Database, userId: string, camp
     .limit(10);
 
   const queueEnv = loadQueueEnv();
-  const [dailyUsage, worker] = await Promise.all([
+  const [dailyUsage, worker, dispatcher] = await Promise.all([
     getDailySendUsage(queueEnv),
     readWorkerHeartbeat(queueEnv),
+    readDispatcherHeartbeat(queueEnv),
   ]);
 
   return {
@@ -733,6 +786,7 @@ export async function getCampaignQueueSummary(db: Database, userId: string, camp
     dailySendCap: queueEnv.QUEUE_DAILY_SEND_CAP,
     dailySendUsage: dailyUsage,
     worker,
+    dispatcher,
   };
 }
 

@@ -111,4 +111,8 @@ export function workerHeartbeatRedisKey(namespace: string) {
   return `${namespace.trim() || "kivorenta"}:worker:email-processing:heartbeat`;
 }
 
+export function dispatcherHeartbeatRedisKey(namespace: string) {
+  return `${namespace.trim() || "kivorenta"}:worker:campaign-dispatcher:heartbeat`;
+}
+
 export const WORKER_HEARTBEAT_TTL_SECONDS = 60;

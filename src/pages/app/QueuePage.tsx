@@ -101,6 +101,17 @@ export function QueuePage() {
                               : "stopped or unavailable"
                       }`
                     : null,
+                  overview.dispatcher
+                    ? `Dispatcher ${
+                        overview.dispatcher.status === "ready"
+                          ? "active"
+                          : overview.dispatcher.status === "connecting"
+                            ? "connecting"
+                            : overview.dispatcher.status === "degraded"
+                              ? "degraded"
+                              : "stopped or unavailable"
+                      }`
+                    : null,
                   campaignIdFilter ? `Campaign ${campaignIdFilter.slice(0, 8)}…` : null,
                 ]
                   .filter(Boolean)
@@ -115,6 +126,7 @@ export function QueuePage() {
             simulationOnly={overview.simulationOnly}
             dailySendUsage={overview.dailySendUsage}
             worker={overview.worker}
+            dispatcher={overview.dispatcher}
           />
         ) : null}
 
