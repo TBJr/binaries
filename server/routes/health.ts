@@ -1,7 +1,7 @@
 import type { Hono } from "hono";
 
 import { getApiServiceId } from "../lib/brand.js";
-import { logStartup, withDeadline } from "../lib/startup-log.js";
+import { withDeadline } from "../lib/startup-log.js";
 
 export type HealthProbes = {
   probeDatabase: () => Promise<"ok" | "unavailable">;
@@ -19,31 +19,23 @@ export function registerHealthRoutes(app: Hono, probes: HealthProbes, limits: He
   const service = getApiServiceId();
 
   app.get("/api/ping", (c) => {
-    logStartup("Ping handler entered");
     c.header("Cache-Control", "no-store");
-    logStartup("Response returned");
     return c.json({ ok: true, service });
   });
 
   app.get("/api/health", async (c) => {
-    logStartup("Health handler entered");
     c.header("Cache-Control", "no-store");
 
-    logStartup("Database check started");
     const database = await withDeadline(
       probes.probeDatabase(),
       databaseMs,
       "unavailable",
       "database",
     );
-    logStartup("Database check finished");
 
-    logStartup("Redis check started");
     const redis = await withDeadline(probes.probeRedis(), redisMs, "unavailable", "redis");
-    logStartup("Redis check finished");
 
     const connected = database === "ok";
-    logStartup("Response returned");
     return c.json(
       {
         ok: connected,

@@ -20,7 +20,7 @@ import {
 } from "./lib/db-errors.js";
 import { withDatabaseDeadline } from "./lib/database-deadline.js";
 import { auditRequestContextFromHeaders } from "./lib/request-context.js";
-import { logStartup, safeErrorLabel } from "./lib/startup-log.js";
+import { consumeColdStartRequestFlag, logApiRequest, logStartup, safeErrorLabel } from "./lib/startup-log.js";
 import { getSessionUser } from "./lib/session.js";
 import { canDeleteSystemData, isSuperAdminRole } from "./lib/org-workspace.js";
 import { getAppFeatureSettings } from "./services/app-feature-settings.js";
@@ -129,15 +129,26 @@ export function createSendStackApp(env: ServerEnv, options: CreateAppOptions = {
     const requestContext = auditRequestContextFromHeaders(c.req.raw.headers);
     c.header("x-request-id", requestContext.requestId);
     const started = Date.now();
+    const coldStart = consumeColdStartRequestFlag();
     return runWithAuditRequestContext(requestContext, async () => {
       await next();
+      const durationMs = Date.now() - started;
+      logApiRequest({
+        method: c.req.method,
+        path: c.req.path,
+        status: c.res.status,
+        durationMs,
+        requestId: requestContext.requestId,
+        vercelId: c.req.header("x-vercel-id") ?? null,
+        coldStart,
+      });
       try {
         await recordApiMutationAudit({
           db: liveDb(),
           method: c.req.method,
           path: c.req.path,
           status: c.res.status,
-          durationMs: Date.now() - started,
+          durationMs,
           headers: c.req.raw.headers,
           requestContext,
         });
@@ -424,12 +435,14 @@ export function createSendStackApp(env: ServerEnv, options: CreateAppOptions = {
   return { app, db };
 }
 
-let cachedApp: Hono | undefined;
+const globalForApp = globalThis as typeof globalThis & {
+  sendStackHonoApp?: Hono;
+};
 
 /** Singleton Hono app for Vercel serverless (warm invocations reuse the instance). */
 export function getSendStackApp(): Hono {
-  if (!cachedApp) {
-    cachedApp = createSendStackApp(loadEnv(), { seedAccess: false }).app;
+  if (!globalForApp.sendStackHonoApp) {
+    globalForApp.sendStackHonoApp = createSendStackApp(loadEnv(), { seedAccess: false }).app;
   }
-  return cachedApp;
+  return globalForApp.sendStackHonoApp;
 }

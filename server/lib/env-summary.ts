@@ -58,18 +58,18 @@ export function logSafeEnvironment() {
   logged = true;
   const databaseUrl = process.env.DATABASE_URL?.trim();
   const redisUrl = process.env.REDIS_URL?.trim();
+  // One summary line per isolate to keep cold-start logs readable in Vercel.
   console.info(
-    `[startup] env DATABASE_URL=${databaseUrl ? describeDatabaseTarget(databaseUrl) : "missing"}`,
-  );
-  console.info(`[startup] env BETTER_AUTH_SECRET=${secretPresence("BETTER_AUTH_SECRET", 32)}`);
-  console.info(`[startup] env BETTER_AUTH_URL=${describePublicOrigin("BETTER_AUTH_URL")}`);
-  console.info(`[startup] env FRONTEND_URL=${describePublicOrigin("FRONTEND_URL")}`);
-  console.info(`[startup] env APP_NAME=${process.env.APP_NAME?.trim() ? "set" : "default"}`);
-  console.info(`[startup] env APP_COMPANY_NAME=${process.env.APP_COMPANY_NAME?.trim() ? "set" : "default"}`);
-  console.info(`[startup] env REDIS_URL=${redisUrl ? describeRedisTarget(redisUrl) : "missing"}`);
-  console.info(`[startup] env QUEUE_ENABLED=${enumPresence("QUEUE_ENABLED", ["true", "false", "1", "0"])}`);
-  console.info(
-    `[startup] env QUEUE_SIMULATION_ONLY=${enumPresence("QUEUE_SIMULATION_ONLY", ["true", "false", "1", "0"])}`,
+    `[startup] env` +
+      ` DATABASE_URL=${databaseUrl ? describeDatabaseTarget(databaseUrl) : "missing"}` +
+      ` BETTER_AUTH_SECRET=${secretPresence("BETTER_AUTH_SECRET", 32)}` +
+      ` BETTER_AUTH_URL=${describePublicOrigin("BETTER_AUTH_URL")}` +
+      ` FRONTEND_URL=${describePublicOrigin("FRONTEND_URL")}` +
+      ` APP_NAME=${process.env.APP_NAME?.trim() ? "set" : "default"}` +
+      ` APP_COMPANY_NAME=${process.env.APP_COMPANY_NAME?.trim() ? "set" : "default"}` +
+      ` REDIS_URL=${redisUrl ? describeRedisTarget(redisUrl) : "missing"}` +
+      ` QUEUE_ENABLED=${enumPresence("QUEUE_ENABLED", ["true", "false", "1", "0"])}` +
+      ` QUEUE_SIMULATION_ONLY=${enumPresence("QUEUE_SIMULATION_ONLY", ["true", "false", "1", "0"])}`,
   );
   const mail = MAIL_KEYS.map((key) => `${key}=${key === "AUTH_EMAIL_DELIVERY" ? enumPresence(key, ["console", "smtp", "resend", "disabled"]) : presence(key)}`).join(" ");
   console.info(`[startup] mail ${mail}`);

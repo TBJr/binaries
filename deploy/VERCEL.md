@@ -8,6 +8,22 @@ Deploy **Binaries.nl** as a separate Vercel project from any SendStack / CTN pro
 - **Hono API** via `api/index.ts` (Vercel Function, nested `/api/*` rewrites in `vercel.json`)
 - **Better Auth** at `/api/auth/*` with HttpOnly cookies
 
+## Cold starts and startup logs
+
+The API builds a **single Hono app per serverless isolate** at module load (`getSendStackApp()`). Warm invocations on that isolate reuse the app; they do **not** re-run `[startup]` / `[cold-start]` lines.
+
+When Vercel starts a **new** isolate (cold start)—including concurrent requests that cannot share capacity—you will see:
+
+- `[cold-start] instance=… pid=… region=… deploy=…` once per isolate
+- `[startup] API module loaded` / `Hono initialized` (+elapsed ms, same `instance=`)
+- Platform lines such as `[tls-profile] applied …` (Vercel/Lambda runtime mitigation, **not** application TLS setup)
+
+Per-request work uses `[request] … coldStart=true|false instance=…` (plus `requestId` / `x-vercel-id` when present). Health/ping no longer emit `[startup]` stages.
+
+The SPA polls `GET /api/build-version` every minute (`DeploymentUpdatePrompt`); after idle scale-down that call can wake a cold isolate. Distinct `x-vercel-id` values across nearby requests usually mean separate invocations, not warm re-init.
+
+Do **not** enable always-on / provisioned concurrency or change billed Fluid/cost settings without an explicit review. Runtime settings today: `api/index.ts` Node runtime; `vercel.json` `maxDuration: 120`, `memory: 1024`.
+
 ## Vercel environment checklist
 
 Use `.env.production` as the source for the Vercel project's **Production** environment variables. Add them in Vercel under **Project Settings → Environment Variables**; Vercel does not automatically load this local file.
