@@ -56,7 +56,7 @@ export function RecentCampaigns() {
           <EmptyState
             icon={Mail}
             title="No campaigns yet"
-            description="Create a campaign to organize your message and recipients. Campaign delivery is currently simulation-only."
+            description="Create a campaign to organize your message and recipients. Delivery follows queue mode (simulation or live) configured on the worker."
             action={features.campaigns && can("campaigns.create") ? <Button asChild variant="outline" size="sm"><Link to="/app/campaigns/new/"><Plus /> Create campaign</Link></Button> : undefined}
           />
         ) : (

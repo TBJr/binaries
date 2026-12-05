@@ -61,9 +61,9 @@ function compileMessage(mail: SendMailOptions) {
     .finally(() => compiler.close());
 }
 
-function resendFrom(config: MailConfig) {
+function resendFrom(config: MailConfig, fromEmail = config.fromEmail) {
   const name = config.senderName.replace(/["\\]/g, "\\$&");
-  return `"${name}" <${config.fromEmail}>`;
+  return `"${name}" <${fromEmail}>`;
 }
 
 function resendIdempotencyKey(messageId: string) {
@@ -253,17 +253,30 @@ export async function submitAuthorizedMessage(
  * Caller must already have authorized the address. Test-list members are not
  * on the environment allowlist; single-recipient tests still use
  * submitAuthorizedMessage.
+ *
+ * Optional `from` / `replyTo` override MailConfig for campaign delivery only;
+ * Settings tests and composer keep the default config addresses.
  */
 export async function submitSingleRecipientMessage(
   config: MailConfig,
-  message: { subject: string; text: string; html: string; to: string; idempotencyKey?: string },
+  message: {
+    subject: string;
+    text: string;
+    html: string;
+    to: string;
+    idempotencyKey?: string;
+    from?: string;
+    replyTo?: string;
+  },
 ): Promise<CompiledSubmission> {
   const to = normalizeEmail(message.to);
-  const domain = config.fromEmail.split("@")[1] ?? "localhost";
+  const fromEmail = normalizeEmail(message.from?.trim() || config.fromEmail);
+  const replyToEmail = normalizeEmail(message.replyTo?.trim() || config.email);
+  const domain = fromEmail.split("@")[1] ?? "localhost";
   const messageId = `<${crypto.randomUUID()}@${domain}>`;
   const mail: SendMailOptions = {
-    from: { name: config.senderName, address: config.fromEmail },
-    replyTo: config.email,
+    from: { name: config.senderName, address: fromEmail },
+    replyTo: replyToEmail,
     to,
     subject: message.subject,
     text: message.text,
@@ -300,9 +313,9 @@ export async function submitSingleRecipientMessage(
     const submitted = await sendResendEmail(
       config.resendApiKey,
       {
-        from: resendFrom(config),
+        from: resendFrom(config, fromEmail),
         to: [to],
-        reply_to: config.email,
+        reply_to: replyToEmail,
         subject: message.subject,
         text: message.text,
         html: message.html,
@@ -325,7 +338,7 @@ export async function submitSingleRecipientMessage(
     const info = await withMailDeadline(
       transport.sendMail({
         envelope: {
-          from: config.fromEmail,
+          from: fromEmail,
           to,
         },
         raw,

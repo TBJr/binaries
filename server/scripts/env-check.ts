@@ -149,10 +149,12 @@ function checkRedis(values: Record<string, string>, production: boolean): Findin
   }
   const q = queue.data;
   if (q.QUEUE_SIMULATION_ONLY === false) {
+    const campaignFrom = values.CAMPAIGN_FROM_EMAIL?.trim() ? "set" : "missing";
+    const campaignReply = values.CAMPAIGN_REPLY_TO_EMAIL?.trim() ? "set" : "missing";
     findings.push({
       key: "QUEUE_SIMULATION_ONLY",
       status: "VALID",
-      detail: `Live delivery enabled; daily cap ${q.QUEUE_DAILY_SEND_CAP}. Ensure worker has RESEND_* or SMTP_* credentials.`,
+      detail: `Live delivery enabled; daily cap ${q.QUEUE_DAILY_SEND_CAP}. Ensure worker has RESEND_* or SMTP_* credentials. CAMPAIGN_FROM_EMAIL=${campaignFrom}; CAMPAIGN_REPLY_TO_EMAIL=${campaignReply}.`,
     });
   }
   if (q.QUEUE_ENABLED && q.REDIS_URL?.trim()) {

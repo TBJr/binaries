@@ -18,7 +18,7 @@ Use `.env.production` as the source for the Vercel project's **Production** envi
 - [ ] `BETTER_AUTH_SECRET` (unique production value, ≥ 32 characters)
 - [ ] `DATABASE_URL` (Binaries.nl Neon — not SendStack)
 - [ ] `REDIS_URL` (`rediss://…` Upstash TCP/TLS — not REST)
-- [ ] `QUEUE_ENABLED`, `QUEUE_SIMULATION_ONLY=true`, `QUEUE_NAMESPACE`
+- [ ] `QUEUE_ENABLED`, `QUEUE_SIMULATION_ONLY` (`true` until Railway live delivery is intentionally enabled), `QUEUE_NAMESPACE`
 - [ ] `AUTH_EMAIL_DELIVERY` and the matching provider credentials (`RESEND_API_KEY` + `RESEND_FROM_EMAIL` for Resend, or `SMTP_*` for SMTP)
 - [ ] `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM` only if Spacemail SMTP should be selectable in the runtime provider setting
 - [ ] `SPACEMAIL_*` only for IMAP inbox access and sent-folder copies

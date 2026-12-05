@@ -1,7 +1,9 @@
 # Railway service: SendStack Worker
 # Config file path: deploy/railway.worker.toml
 # Do not assign a public domain or an HTTP healthcheck. This process does not listen on PORT.
-# Campaign processing stays simulation-only while QUEUE_SIMULATION_ONLY=true.
+# Live campaign delivery: QUEUE_SIMULATION_ONLY=false, QUEUE_DAILY_SEND_CAP=2000,
+# RESEND_API_KEY + RESEND_FROM_EMAIL, and optional CAMPAIGN_FROM_EMAIL / CAMPAIGN_REPLY_TO_EMAIL.
+# Keep QUEUE_SIMULATION_ONLY=true until live mode is intentionally enabled.
 
 [build]
 builder = "NIXPACKS"
