@@ -190,11 +190,13 @@ export function CampaignQueueActions({
             </li>
             <li>
               Worker:{" "}
-              {worker?.status === "active"
+              {worker?.status === "ready"
                 ? "active"
-                : worker?.status === "stale"
-                  ? "stopped or unavailable — queued work will wait until a worker is online"
-                  : "status unknown"}
+                : worker?.status === "connecting"
+                  ? "connecting"
+                  : worker?.status === "degraded"
+                    ? "degraded"
+                    : "stopped or unavailable — queued work will wait until a worker is online"}
             </li>
           </ul>
           <DialogFooter>
