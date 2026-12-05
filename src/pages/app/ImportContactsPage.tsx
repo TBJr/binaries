@@ -25,10 +25,20 @@ export function ImportContactsPage() {
   const onFile = async (file: File | null) => {
     if (!file) return;
     setError(null);
-    const text = await file.text();
-    setCsvText(text);
+    setStep(1);
+    setCsvText("");
+    setHeaders([]);
+    setPreviewRows([]);
+    setTotalRows(0);
+    setResult(null);
+    if (file.size > 2_000_000) {
+      setError("this csv si larger than 2 MB. Please choose a smaller file.");
+      return;
+    }
     setLoading(true);
     try {
+      const text = await file.text();
+      setCsvText(text);
       const res = await previewCsvImport(text);
       setHeaders(res.preview.headers);
       setPreviewRows(res.preview.previewRows);
@@ -78,6 +88,12 @@ export function ImportContactsPage() {
             {step === 1 ? (
               <div className="space-y-2">
                 <Label htmlFor="csv-file">Upload CSV (UTF-8)</Label>
+                 <input id="csv-file" className="block w-full max-w-full text-sm file:mr-3 file:rounded-md file:border-0 file:bg-secondary file:px-3 file:py-2" type="file" accept=".csv,text/csv" disabled={loading} onChange={(e) => void onFile(e.target.files?.[0] ?? null)} />
+                {loading ? <p className="text-xs text-muted-foreground">Reading and validating CSV…</p> : null}
+                <p className="text-xs text-muted-foreground">Max 2 MB / 10,000 rows. Imports use unknown consent unless suppressed.</p>
+                <a className="inline-flex h-9 items-center rounded-md border px-3 text-sm font-medium hover:bg-accent" href="/assets/contact-import-template.csv" download>
+                  Download CSV template
+                </a>
                 <input id="csv-file" className="block w-full max-w-full text-sm file:mr-3 file:rounded-md file:border-0 file:bg-secondary file:px-3 file:py-2" type="file" accept=".csv,text/csv" onChange={(e) => void onFile(e.target.files?.[0] ?? null)} />
                 <p className="text-xs text-muted-foreground">Max 2MB / 10,000 rows. Imports use unknown consent unless suppressed.</p>
               </div>
