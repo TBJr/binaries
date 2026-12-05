@@ -148,6 +148,12 @@ export function unsubscribeContact(id: string) {
   return request<{ contact: Contact }>(`/api/contacts/${id}/unsubscribe`, { method: "POST" });
 }
 
+export function subscribeContact(id: string) {
+  return request<{ contact: Contact; changed: boolean }>(`/api/contacts/${id}/subscribe`, {
+    method: "POST",
+  });
+}
+
 export function bulkDeleteContacts(contactIds: string[]) {
   return request<{ deleted: number }>("/api/contacts/bulk/delete", {
     method: "POST",
@@ -160,6 +166,35 @@ export function bulkUnsubscribeContacts(contactIds: string[]) {
     method: "POST",
     body: JSON.stringify({ contactIds }),
   });
+}
+
+export function bulkSubscribeContacts(contactIds: string[]) {
+  return request<{ updated: number; skipped: { id: string; reason: "suppressed" }[] }>(
+    "/api/contacts/bulk/subscribe",
+    {
+      method: "POST",
+      body: JSON.stringify({ contactIds }),
+    },
+  );
+}
+
+export function fetchContactIds(params: {
+  q?: string;
+  status?: "subscribed" | "unsubscribed";
+  listId?: string;
+  scope?: "all";
+  limit?: number;
+}) {
+  const search = new URLSearchParams();
+  if (params.q) search.set("q", params.q);
+  if (params.status) search.set("status", params.status);
+  if (params.listId) search.set("listId", params.listId);
+  if (params.scope) search.set("scope", params.scope);
+  if (params.limit) search.set("limit", String(params.limit));
+  const query = search.toString();
+  return request<{ contactIds: string[]; total: number; truncated: boolean }>(
+    `/api/contacts/ids${query ? `?${query}` : ""}`,
+  );
 }
 
 export function fetchContactLists() {

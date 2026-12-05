@@ -11,8 +11,60 @@ import {
 import { getAppName } from "../lib/brand.js";
 import { isValidEmail, normalizeEmail } from "../lib/email-normalization.js";
 import { AUDIT_ACTIONS } from "../lib/audit-taxonomy.js";
-import type { SubscriptionStatus } from "../validation/contacts.js";
+import { CONTACT_LIMITS, type SubscriptionStatus } from "../validation/contacts.js";
 import { recordAuditEvent } from "./audit-log.js";
+
+type ContactListFilters = {
+  q?: string;
+  status?: "subscribed" | "unsubscribed";
+  listId?: string;
+};
+
+async function contactFilterConditions(
+  db: Database,
+  userId: string | null,
+  options: ContactListFilters,
+) {
+  const conditions = userId ? [eq(contacts.userId, userId)] : [];
+
+  if (options.status === "subscribed") {
+    conditions.push(eq(contacts.subscriptionStatus, "subscribed"));
+  } else if (options.status === "unsubscribed") {
+    conditions.push(ne(contacts.subscriptionStatus, "subscribed"));
+  }
+
+  if (options.q?.trim()) {
+    const term = `%${options.q.trim()}%`;
+    conditions.push(
+      or(
+        ilike(contacts.email, term),
+        ilike(contacts.firstName, term),
+        ilike(contacts.lastName, term),
+        ilike(contacts.company, term),
+      )!,
+    );
+  }
+
+  if (options.listId) {
+    const members = await db
+      .select({ contactId: contactListMembers.contactId })
+      .from(contactListMembers)
+      .innerJoin(contactLists, eq(contactLists.id, contactListMembers.listId))
+      .where(
+        and(
+          eq(contactListMembers.listId, options.listId),
+          userId ? eq(contactLists.userId, userId) : undefined,
+        ),
+      );
+    const memberIds = members.map((row) => row.contactId);
+    if (memberIds.length === 0) {
+      return null;
+    }
+    conditions.push(inArray(contacts.id, memberIds));
+  }
+
+  return conditions;
+}
 
 export type ContactRow = typeof contacts.$inferSelect;
 
@@ -129,50 +181,17 @@ export async function listContacts(
   canManageAll = false,
 ) {
   const offset = (options.page - 1) * options.limit;
-  const conditions = userId ? [eq(contacts.userId, userId)] : [];
-
-  if (options.status === "subscribed") {
-    conditions.push(eq(contacts.subscriptionStatus, "subscribed"));
-  } else if (options.status === "unsubscribed") {
-    conditions.push(ne(contacts.subscriptionStatus, "subscribed"));
-  }
-
-  if (options.q?.trim()) {
-    const term = `%${options.q.trim()}%`;
-    conditions.push(
-      or(
-        ilike(contacts.email, term),
-        ilike(contacts.firstName, term),
-        ilike(contacts.lastName, term),
-        ilike(contacts.company, term),
-      )!,
-    );
-  }
-
-  if (options.listId) {
-    const members = await db
-      .select({ contactId: contactListMembers.contactId })
-      .from(contactListMembers)
-      .innerJoin(contactLists, eq(contactLists.id, contactListMembers.listId))
-      .where(
-        and(
-          eq(contactListMembers.listId, options.listId),
-          userId ? eq(contactLists.userId, userId) : undefined,
-        ),
-      );
-    const memberIds = members.map((row) => row.contactId);
-    if (memberIds.length === 0) {
-      return {
-        contacts: [],
-        pagination: {
-          page: options.page,
-          limit: options.limit,
-          total: 0,
-          totalPages: 1,
-        },
-      };
-    }
-    conditions.push(inArray(contacts.id, memberIds));
+  const conditions = await contactFilterConditions(db, userId, options);
+  if (!conditions) {
+    return {
+      contacts: [],
+      pagination: {
+        page: options.page,
+        limit: options.limit,
+        total: 0,
+        totalPages: 1,
+      },
+    };
   }
 
   const whereClause = and(...conditions);
@@ -505,6 +524,122 @@ export async function bulkUnsubscribeContacts(
     await unsubscribeContact(db, userId, id, actorUserId);
   }
   return { updated: ids.length };
+}
+
+export async function subscribeContact(
+  db: Database,
+  userId: string | null,
+  contactId: string,
+  actorUserId?: string,
+): Promise<
+  | { contact: ContactRow; skipped: null; changed: boolean }
+  | { contact: ContactRow; skipped: "suppressed"; changed: false }
+  | { contact: null; skipped: null; changed: false }
+> {
+  const existing = await getContactById(db, userId, contactId);
+  if (!existing) return { contact: null, skipped: null, changed: false };
+  const dataOwnerId = existing.userId;
+
+  const suppressed = await isEmailSuppressed(db, dataOwnerId, existing.email);
+  if (suppressed) {
+    return { contact: existing, skipped: "suppressed", changed: false };
+  }
+
+  if (existing.subscriptionStatus === "subscribed") {
+    return { contact: existing, skipped: null, changed: false };
+  }
+
+  const consent = resolveSubscribedConsent({});
+  const [row] = await db
+    .update(contacts)
+    .set({
+      subscriptionStatus: "subscribed",
+      updatedAt: new Date(),
+    })
+    .where(
+      userId
+        ? and(eq(contacts.id, contactId), eq(contacts.userId, userId))
+        : eq(contacts.id, contactId),
+    )
+    .returning();
+
+  if (!row) return { contact: null, skipped: null, changed: false };
+
+  await recordConsentEvent(db, {
+    userId: dataOwnerId,
+    contactId: row.id,
+    eventType: "consent_granted",
+    source: consent.consentSource,
+    occurredAt: new Date(consent.consentOccurredAt),
+    metadata: { method: consent.consentMethod },
+  });
+
+  await recordAuditEvent(db, {
+    action: AUDIT_ACTIONS.contactUpdated,
+    category: "CONTACT",
+    actorUserId: actorUserId ?? dataOwnerId,
+    resourceType: "contact",
+    resourceId: row.id,
+  });
+
+  return { contact: row, skipped: null, changed: true };
+}
+
+export async function bulkSubscribeContacts(
+  db: Database,
+  userId: string | null,
+  contactIds: string[],
+  actorUserId?: string,
+) {
+  const owned = await db
+    .select({ id: contacts.id })
+    .from(contacts)
+    .where(userId ? and(eq(contacts.userId, userId), inArray(contacts.id, contactIds)) : inArray(contacts.id, contactIds));
+
+  let updated = 0;
+  const skipped: { id: string; reason: "suppressed" }[] = [];
+
+  for (const row of owned) {
+    const result = await subscribeContact(db, userId, row.id, actorUserId);
+    if (!result.contact) continue;
+    if (result.skipped === "suppressed") {
+      skipped.push({ id: row.id, reason: "suppressed" });
+      continue;
+    }
+    if (result.changed) updated += 1;
+  }
+
+  return { updated, skipped };
+}
+
+export async function listContactIds(
+  db: Database,
+  userId: string | null,
+  options: ContactListFilters & { limit?: number },
+) {
+  const limit = options.limit ?? CONTACT_LIMITS.bulkMaxIds;
+  const conditions = await contactFilterConditions(db, userId, options);
+  if (!conditions) {
+    return { contactIds: [] as string[], total: 0, truncated: false };
+  }
+
+  const whereClause = and(...conditions);
+  const [rows, countRow] = await Promise.all([
+    db
+      .select({ id: contacts.id })
+      .from(contacts)
+      .where(whereClause)
+      .orderBy(desc(contacts.createdAt))
+      .limit(limit),
+    db.select({ count: sql<number>`count(*)::int` }).from(contacts).where(whereClause),
+  ]);
+
+  const total = countRow[0]?.count ?? 0;
+  return {
+    contactIds: rows.map((row) => row.id),
+    total,
+    truncated: total > rows.length,
+  };
 }
 
 export async function bulkDeleteContacts(
