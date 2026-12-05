@@ -23,7 +23,7 @@ function baseConfig(overrides: Partial<MailConfig> = {}): MailConfig {
     email: "sales@mail.binaries.nl",
     password: "",
     resendApiKey: "re_test",
-    fromEmail: "support@mail.binaries.nl",
+    fromEmail: "sales@mail.binaries.nl",
     testRecipients: [],
     senderName: "Binaries.nl",
     ...overrides,

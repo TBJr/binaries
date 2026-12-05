@@ -45,7 +45,7 @@ describe("campaign mail addresses", () => {
       campaignFromEnv: "sales@mail.binaries.nl",
       campaignReplyToEnv: "sales@mail.binaries.nl",
       campaignSenderEmail: "other@mail.binaries.nl",
-      configFromEmail: "support@mail.binaries.nl",
+      configFromEmail: "noreply@mail.binaries.nl",
       configReplyToEmail: "imap@mail.binaries.nl",
     });
     expect(addresses).toEqual({
@@ -58,7 +58,7 @@ describe("campaign mail addresses", () => {
     expect(
       resolveCampaignMailAddresses({
         campaignSenderEmail: "campaign@mail.binaries.nl",
-        configFromEmail: "support@mail.binaries.nl",
+        configFromEmail: "noreply@mail.binaries.nl",
         configReplyToEmail: "imap@mail.binaries.nl",
       }),
     ).toEqual({
@@ -68,12 +68,12 @@ describe("campaign mail addresses", () => {
 
     expect(
       resolveCampaignMailAddresses({
-        configFromEmail: "support@mail.binaries.nl",
+        configFromEmail: "sales@mail.binaries.nl",
         configReplyToEmail: "imap@mail.binaries.nl",
       }),
     ).toEqual({
-      fromEmail: "support@mail.binaries.nl",
-      replyToEmail: "support@mail.binaries.nl",
+      fromEmail: "sales@mail.binaries.nl",
+      replyToEmail: "sales@mail.binaries.nl",
     });
   });
 

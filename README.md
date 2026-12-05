@@ -134,15 +134,15 @@ Optional until you enable queues:
 
 1. Create a **new** Redis instance (e.g. Upstash TCP URL `rediss://…`).
 2. Set `REDIS_URL` and `QUEUE_ENABLED=true` on workers/dispatcher hosts.
-3. Keep `QUEUE_SIMULATION_ONLY=true` for dry runs. For live delivery set `false`, put `RESEND_*` (or SMTP) on the Railway worker, set `QUEUE_DAILY_SEND_CAP` (default 2000), and set `CAMPAIGN_FROM_EMAIL` / `CAMPAIGN_REPLY_TO_EMAIL` when campaigns should send as a dedicated address (e.g. `sales@mail.binaries.nl`).
+3. Keep `QUEUE_SIMULATION_ONLY=true` for dry runs. For live delivery set `false`, put `RESEND_*` (or SMTP) on the Railway worker, set `QUEUE_DAILY_SEND_CAP` (default 2000), and set `CAMPAIGN_FROM_EMAIL` / `CAMPAIGN_REPLY_TO_EMAIL` to `sales@mail.binaries.nl` (same as `RESEND_FROM_EMAIL`).
 
 Queue names default to `{QUEUE_NAMESPACE}-campaign-dispatch` and `{QUEUE_NAMESPACE}-email-processing` (default namespace: `kivorenta`).
 
 ## Email configuration
 
 - **Auth emails:** `AUTH_EMAIL_DELIVERY=console` logs links in development.
-- **Outbound mail:** set `RESEND_API_KEY` and a Resend-verified `RESEND_FROM_EMAIL`. Use a dedicated sending subdomain with Resend's SPF/DKIM DNS records to isolate legitimate sending reputation; this is not a way to bypass spam or abuse controls. Resend is outbound only.
-- **Operational mailbox (Inbox / Sent):** set `RESEND_INBOUND_EMAIL` (e.g. `sales@mail.binaries.nl`) with a Resend API key that can **receive** mail to show that address in the app Inbox (other Resend inboxes are filtered out). Optionally configure `SPACEMAIL_IMAP_*`, `SPACEMAIL_EMAIL`, and `SPACEMAIL_PASSWORD` for Spacemail IMAP Sent/folders. Outbound accepts without IMAP still appear under Sending history. Sender display name defaults to `APP_COMPANY_NAME` or `APP_NAME`.
+- **Outbound mail:** set `RESEND_API_KEY` and `RESEND_FROM_EMAIL=sales@mail.binaries.nl` on the verified `mail.binaries.nl` subdomain (SPF/DKIM). This is not a way to bypass spam or abuse controls.
+- **Operational mailbox (Inbox / Sent):** set `RESEND_INBOUND_EMAIL=sales@mail.binaries.nl` with a Resend API key that can **receive** mail so the app Inbox shows that address (other Resend inboxes are filtered out). Optionally configure `SPACEMAIL_IMAP_*`, `SPACEMAIL_EMAIL`, and `SPACEMAIL_PASSWORD` for Spacemail IMAP Sent/folders. Outbound accepts without IMAP still appear under Sending history. Sender display name defaults to `APP_COMPANY_NAME` or `APP_NAME`.
 - **Access:** only the **super admin** can view or change mailbox provider configuration (Resend/Spacemail). The system **admin** role can send controlled test messages from Mailbox settings without seeing provider or SMTP configuration.
 - In Resend, verify your sending subdomain and publish the exact DNS records shown in its dashboard before sending. Use a valid sender on that subdomain and follow recipient-consent, unsubscribe, and provider policies.
 - Do not use original SendStack mailbox credentials in this project.
