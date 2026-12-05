@@ -30,6 +30,12 @@ const resendEnvSchema = z.object({
   ),
 });
 
+/** Exact address for Resend receiving `to` filter (case-sensitive at the API). */
+const resendInboundEmailSchema = z.preprocess(
+  (value) => (typeof value === "string" && value.trim() ? value.trim() : undefined),
+  z.email().optional(),
+);
+
 const smtpEnvSchema = z.object({
   SMTP_HOST: z.string().trim().min(1),
   SMTP_PORT: z.preprocess((value) => (value === "" ? undefined : value), z.coerce.number().int().positive()),
@@ -54,6 +60,8 @@ export type MailConfig = {
   imapPort: number;
   imapSecure: boolean;
   imapConfigured: boolean;
+  /** Exact Resend receiving address when inbound inbox is enabled. */
+  resendInboundEmail: string | null;
   email: string;
   password: string;
   resendApiKey: string;
@@ -152,6 +160,16 @@ export function loadMailConfig(
       parsedSender.data.SPACEMAIL_IMAP_SECURE === true,
   );
 
+  const inboundParsed = resendInboundEmailSchema.safeParse(env.RESEND_INBOUND_EMAIL);
+  const parsedInboundEmail = inboundParsed.success ? (inboundParsed.data ?? null) : null;
+  const resendApiKeyFromEnv = typeof env.RESEND_API_KEY === "string" ? env.RESEND_API_KEY.trim() : "";
+  const resendApiKey =
+    provider === "resend"
+      ? smtpPassword
+      : resendApiKeyFromEnv && !/[\r\n]/.test(resendApiKeyFromEnv)
+        ? resendApiKeyFromEnv
+        : "";
+
   const imapData = parsedSender.success ? parsedSender.data : {};
   return {
     ok: true,
@@ -166,9 +184,10 @@ export function loadMailConfig(
       imapPort: imapData.SPACEMAIL_IMAP_PORT ?? 993,
       imapSecure: imapData.SPACEMAIL_IMAP_SECURE ?? true,
       imapConfigured,
+      resendInboundEmail: resendApiKey && parsedInboundEmail ? parsedInboundEmail : null,
       email: imapData.SPACEMAIL_EMAIL ?? fromEmail,
       password: imapData.SPACEMAIL_PASSWORD ?? "",
-      resendApiKey: provider === "resend" ? smtpPassword : "",
+      resendApiKey,
       fromEmail,
       testRecipients,
       senderName,
@@ -178,9 +197,17 @@ export function loadMailConfig(
 
 export { mailboxCredentialsConfigured, parseTestRecipientsFromEnv };
 
+export function isIncomingMailConfigured(config: MailConfig) {
+  return config.imapConfigured || Boolean(config.resendApiKey && config.resendInboundEmail);
+}
+
 export function toPublicAccount(config: MailConfig) {
   return {
-    accountEmail: config.imapConfigured ? config.email : null,
+    accountEmail: config.resendInboundEmail
+      ? config.resendInboundEmail
+      : config.imapConfigured
+        ? config.email
+        : null,
     senderEmail: config.fromEmail,
     testRecipients: config.testRecipients,
     senderName: config.senderName,

@@ -58,9 +58,26 @@ describe("mailbox configuration", () => {
     expect(loaded.ok).toBe(true);
     if (loaded.ok) {
       expect(loaded.config.imapConfigured).toBe(false);
+      expect(loaded.config.resendInboundEmail).toBeNull();
       expect(loaded.config.testRecipients).toEqual([]);
       expect(loaded.config.smtpHost).toBe("smtp.resend.com");
       expect(loaded.config.fromEmail).toBe("sender@mail.example.com");
+    }
+  });
+
+  it("enables Resend inbound inbox when RESEND_INBOUND_EMAIL is set", () => {
+    const loaded = loadMailConfig(
+      {
+        RESEND_API_KEY: "re_test_key",
+        RESEND_FROM_EMAIL: "support@mail.example.com",
+        RESEND_INBOUND_EMAIL: "sales@mail.binaries.nl",
+      },
+      "resend",
+    );
+    expect(loaded.ok).toBe(true);
+    if (loaded.ok) {
+      expect(loaded.config.resendInboundEmail).toBe("sales@mail.binaries.nl");
+      expect(toPublicAccount(loaded.config).accountEmail).toBe("sales@mail.binaries.nl");
     }
   });
 

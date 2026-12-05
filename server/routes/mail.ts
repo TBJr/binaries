@@ -10,12 +10,19 @@ import { getSessionUser } from "../lib/session.js";
 import { userHasPermission } from "../services/access-control.js";
 import { loadActiveMailConfig, getMailProviderSettings, setMailProvider } from "../services/mail-provider.js";
 import { MailboxError, publicSmtpCode } from "../mail/errors.js";
+import { isIncomingMailConfigured } from "../mail/configuration.js";
 import {
   listMailboxFolders,
   listMailboxMessages,
   listSentMessages,
   readMailboxMessage,
 } from "../mail/imap.js";
+import {
+  isResendInboundConfigured,
+  listResendInboxMessages,
+  readResendInboxMessage,
+  RESEND_INBOX_FOLDER_PATH,
+} from "../mail/resend-receiving.js";
 import { getMailboxStatus, testMailboxConnection } from "../services/mail-connection.js";
 import { sendControlledTest } from "../services/mail-test-send.js";
 import { listDesignatedTestLists, sendDesignatedTestList } from "../services/test-list-send.js";
@@ -455,10 +462,21 @@ export function registerMailRoutes(app: Hono) {
       console.error("[mail] configuration unavailable", loaded.reason);
       return json(c, { error: "Email account is not configured on the server." }, 503);
     }
-    if (!loaded.config.imapConfigured) {
-      return json(c, { error: "Incoming mailbox credentials are not configured on the server." }, 503);
+    if (!isIncomingMailConfigured(loaded.config)) {
+      return json(
+        c,
+        {
+          error:
+            "Incoming mail is not configured. Set RESEND_INBOUND_EMAIL (with RESEND_API_KEY) for the Resend sales inbox, or SPACEMAIL_* for Spacemail IMAP.",
+        },
+        503,
+      );
     }
     try {
+      if (isResendInboundConfigured(loaded.config)) {
+        const result = await listResendInboxMessages(loaded.config, page.data.page, page.data.limit);
+        return json(c, result);
+      }
       const result = await listMailboxMessages(
         loaded.config,
         "INBOX",
@@ -548,11 +566,37 @@ export function registerMailRoutes(app: Hono) {
       console.error("[mail] configuration unavailable", loaded.reason);
       return json(c, { error: "Email account is not configured on the server." }, 503);
     }
+    const isResendFolder =
+      folder.data === RESEND_INBOX_FOLDER_PATH || isResendInboundConfigured(loaded.config);
+    const looksLikeResendId = /^[0-9a-f-]{36}$/i.test(uid.data);
+
+    if (isResendInboundConfigured(loaded.config) && (folder.data === RESEND_INBOX_FOLDER_PATH || looksLikeResendId)) {
+      try {
+        const message = await readResendInboxMessage(loaded.config, uid.data);
+        return json(c, { message });
+      } catch (error) {
+        if (error instanceof MailboxError) {
+          return json(c, { error: error.message }, error.status);
+        }
+        throw error;
+      }
+    }
+
     if (!loaded.config.imapConfigured) {
-      return json(c, { error: "Incoming mailbox credentials are not configured on the server." }, 503);
+      return json(
+        c,
+        {
+          error:
+            "Incoming mail is not configured. Set RESEND_INBOUND_EMAIL (with RESEND_API_KEY) for the Resend sales inbox, or SPACEMAIL_* for Spacemail IMAP.",
+        },
+        503,
+      );
+    }
+    if (isResendFolder && looksLikeResendId) {
+      return json(c, { error: "That message could not be found." }, 404);
     }
     try {
-      const message = await readMailboxMessage(loaded.config, folder.data, Number(uid.data));
+      const message = await readMailboxMessage(loaded.config, folder.data, uid.data);
       return json(c, { message });
     } catch (error) {
       if (error instanceof MailboxError) {

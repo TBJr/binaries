@@ -21,7 +21,8 @@ Use `.env.production` as the source for the Vercel project's **Production** envi
 - [ ] `QUEUE_ENABLED`, `QUEUE_SIMULATION_ONLY` (`true` until Railway live delivery is intentionally enabled), `QUEUE_NAMESPACE`
 - [ ] `AUTH_EMAIL_DELIVERY` and the matching provider credentials (`RESEND_API_KEY` + `RESEND_FROM_EMAIL` for Resend, or `SMTP_*` for SMTP)
 - [ ] `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM` only if Spacemail SMTP should be selectable in the runtime provider setting
-- [ ] `SPACEMAIL_*` only for IMAP inbox access and sent-folder copies
+- [ ] Optional: `RESEND_INBOUND_EMAIL` (e.g. `sales@mail.binaries.nl`) for Resend receiving Inbox
+- [ ] `SPACEMAIL_*` only for Spacemail IMAP Sent/folders and sent-folder copies
 - [ ] Optional: `MAIL_TEST_RECIPIENTS` allowlist for single-recipient test messages
 - [ ] Optional: `VITE_CONTACT_EMAIL`, `BOOTSTRAP_*` (bootstrap is local-only)
 
@@ -45,9 +46,9 @@ Set these in the Vercel project (Production and Preview as needed):
 
 Optional branding: `APP_NAME`, `APP_COMPANY_NAME`, `VITE_CONTACT_EMAIL`.
 
-Mailbox variables (`SPACEMAIL_*`) are required for Inbox, the IMAP Sent folder, and sent-folder copies. Resend alone is enough for outbound delivery; Sending history records those accepts when IMAP is not configured.
+Set `RESEND_INBOUND_EMAIL` to show the Resend receiving Inbox for that exact address (API key must allow receiving). `SPACEMAIL_*` remains optional for the IMAP Sent folder and sent-folder copies. Resend alone is enough for outbound delivery and the sales Inbox; Sending history records outbound accepts when IMAP is not configured.
 
-The Mailbox settings page lets a super admin select the active provider for all outbound system mail. Resend is selected by default and is outbound only; Spacemail is selectable only when its `SMTP_*` credentials are configured. IMAP inbox access and sent-folder copies remain optional and require `SPACEMAIL_*` mailbox credentials.
+The Mailbox settings page lets a super admin select the active provider for all outbound system mail. Resend is selected by default for outbound; Spacemail SMTP is selectable only when its `SMTP_*` credentials are configured.
 
 Resend outbound messages use its HTTPS API, not SMTP, to avoid SMTP egress and long connection stalls in serverless functions. Spacemail remains an SMTP option.
 

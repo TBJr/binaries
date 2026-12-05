@@ -40,6 +40,11 @@ const baseEnvSchema = z.object({
   SMTP_FROM: z.string().email().optional(),
   RESEND_API_KEY: z.string().optional(),
   RESEND_FROM_EMAIL: z.preprocess(emptyToUndefined, z.string().email().optional()),
+  /**
+   * Resend receiving inbox address shown in the app Inbox (exact match for Resend `to` filter).
+   * Example: sales@mail.binaries.nl. Requires a Resend API key with receiving access.
+   */
+  RESEND_INBOUND_EMAIL: z.preprocess(emptyToUndefined, z.string().email().optional()),
   /** Campaign delivery From only (Railway worker). Does not change auth/transactional From. */
   CAMPAIGN_FROM_EMAIL: z.preprocess(emptyToUndefined, z.string().email().optional()),
   /** Campaign delivery Reply-To only. Defaults to CAMPAIGN_FROM_EMAIL when unset at send time. */

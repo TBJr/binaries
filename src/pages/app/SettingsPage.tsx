@@ -620,12 +620,12 @@ export function SettingsPage() {
                   <CardHeader>
                     <CardTitle>Outbound and mailbox status</CardTitle>
                     <CardDescription>
-                      Outbound uses Resend or Spacemail SMTP. Inbox and the IMAP Sent folder require Spacemail IMAP (`SPACEMAIL_*`). Sending history always records outbound accepts when IMAP is off.
+                      Outbound uses Resend or Spacemail SMTP. Inbox can use Resend receiving (`RESEND_INBOUND_EMAIL`) or Spacemail IMAP (`SPACEMAIL_*`). The Sent folder still uses Spacemail IMAP when configured; Sending history records outbound accepts when IMAP is off.
                     </CardDescription>
                   </CardHeader>
                   <CardContent className="space-y-4 text-sm">
                     <div className="space-y-1">
-                      <p className="text-muted-foreground">IMAP mailbox account</p>
+                      <p className="text-muted-foreground">Inbox address</p>
                       <p className="break-all">{status.accountEmail ?? "Not configured"}</p>
                     </div>
                     <div className="space-y-1">
@@ -644,14 +644,14 @@ export function SettingsPage() {
                       <p className="text-destructive">{status.outgoing.error}</p>
                     ) : null}
                     <div className="flex flex-wrap items-center justify-between gap-3">
-                      <p className="min-w-0 wrap-break-word">Spacemail IMAP (Inbox / Sent)</p>
+                      <p className="min-w-0 wrap-break-word">Incoming mailbox (Resend receiving or Spacemail IMAP)</p>
                       <Badge variant={connectionVariant(status.incoming.status)}>
                         {connectionLabel(status.incoming.status)}
                       </Badge>
                     </div>
                     {!status.incomingConfigured ? (
                       <p className="text-muted-foreground">
-                        Incoming mail is not configured. Resend cannot receive mail. Set `SPACEMAIL_EMAIL`, `SPACEMAIL_PASSWORD`, and `SPACEMAIL_IMAP_*` to enable Inbox and Sent.
+                        Incoming mail is not configured. Set `RESEND_INBOUND_EMAIL` (for example `sales@mail.binaries.nl`) with a Resend API key that has receiving access, or configure `SPACEMAIL_*` for Spacemail IMAP Inbox/Sent.
                       </p>
                     ) : null}
                     {status.incoming.error ? (

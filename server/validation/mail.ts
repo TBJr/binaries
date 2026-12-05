@@ -15,10 +15,19 @@ export const mailboxFolderSchema = z
     "Invalid folder",
   );
 
+/** IMAP numeric UIDs or Resend receiving UUIDs. */
 export const mailUidSchema = z
   .string()
-  .regex(/^[1-9]\d*$/)
-  .refine((value) => Number(value) <= Number.MAX_SAFE_INTEGER, "Invalid message");
+  .trim()
+  .min(1)
+  .max(80)
+  .refine(
+    (value) =>
+      /^[1-9]\d*$/.test(value)
+        ? Number(value) <= Number.MAX_SAFE_INTEGER
+        : /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value),
+    "Invalid message",
+  );
 
 export const individualSendSchema = z.object({
   senderEmail: z.string().trim().max(320),

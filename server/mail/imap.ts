@@ -149,7 +149,7 @@ function toIso(value: Date | string | undefined) {
 
 function summarize(message: FetchMessageObject): PublicMessageSummary {
   return {
-    uid: message.uid,
+    uid: String(message.uid),
     subject: collapseHeader(message.envelope?.subject, "(No subject)"),
     from: formatAddresses(message.envelope?.from, "Unknown sender"),
     to: formatAddresses(message.envelope?.to, "Unknown recipient"),
@@ -314,7 +314,7 @@ async function parseBody(source: Buffer) {
 export async function readMailboxMessage(
   config: MailConfig,
   requestedFolder: string,
-  uid: number,
+  uid: string | number,
 ): Promise<PublicMessage> {
   return withImap(config, async (client) => {
     const folders = await loadFolders(client);

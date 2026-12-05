@@ -77,13 +77,17 @@ export function MailboxScreen({ mode }: { mode: "inbox" | "sent" }) {
   }, [mode, folderQuery, page, requestKey]);
 
   const viewingOtherFolder = mode === "inbox" && Boolean(folderQuery);
+  const inboxAddress = listing?.inboxAddress?.trim() || null;
+  const isResendInbox = mode === "inbox" && !folderQuery && Boolean(inboxAddress);
   const title = mode === "sent" ? "Sent" : viewingOtherFolder ? (listing?.folder.name ?? "Mailbox") : "Inbox";
   const description =
     mode === "sent"
       ? "Messages in the IMAP sent folder when Spacemail inbox access is configured."
       : viewingOtherFolder
         ? "Messages in this folder."
-        : "Your received messages when Spacemail IMAP is configured.";
+        : inboxAddress
+          ? `Received messages for ${inboxAddress}.`
+          : "Your received messages when Resend inbound or Spacemail IMAP is configured.";
 
   function changePage(next: number) {
     const params = new URLSearchParams(searchParams);
@@ -111,7 +115,7 @@ export function MailboxScreen({ mode }: { mode: "inbox" | "sent" }) {
           <div className="flex w-full min-w-0 flex-col gap-4 lg:flex-row lg:items-start">
             {loading && !listing ? (
               <Skeleton className="h-9 w-full lg:h-40 lg:w-44" />
-            ) : listing ? (
+            ) : listing && !isResendInbox ? (
               <FolderNav folders={listing.folders.filter((folder) => folder.selectable)} activePath={listing.folder.path} />
             ) : null}
 
@@ -125,11 +129,11 @@ export function MailboxScreen({ mode }: { mode: "inbox" | "sent" }) {
               ) : needsImap ? (
                 <EmptyState
                   icon={mode === "sent" ? Send : Inbox}
-                  title={mode === "sent" ? "Sent folder needs IMAP" : "Inbox needs IMAP"}
+                  title={mode === "sent" ? "Sent folder needs IMAP" : "Inbox is not configured"}
                   description={
                     mode === "sent"
-                      ? "Resend delivers outbound mail only. Inbox and Sent use Spacemail IMAP. Outbound messages you send through the app are listed under Sending history."
-                      : "Resend delivers outbound mail only and does not provide inbox access. Configure Spacemail IMAP credentials in Mailbox settings to read received messages."
+                      ? "The Sent folder uses Spacemail IMAP when configured. Outbound messages you send through the app are listed under Sending history."
+                      : "Configure RESEND_INBOUND_EMAIL (with a Resend API key that can receive mail) for the sales inbox, or SPACEMAIL_* for Spacemail IMAP."
                   }
                   action={
                     <div className="flex flex-wrap items-center justify-center gap-2">
@@ -155,7 +159,9 @@ export function MailboxScreen({ mode }: { mode: "inbox" | "sent" }) {
                   description={
                     mode === "sent"
                       ? "Messages copied to the IMAP sent folder will appear here."
-                      : "This folder is empty."
+                      : inboxAddress
+                        ? `No messages have arrived for ${inboxAddress} yet.`
+                        : "This folder is empty."
                   }
                 />
               ) : listing ? (

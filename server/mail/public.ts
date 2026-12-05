@@ -10,7 +10,7 @@ export type PublicFolder = {
 };
 
 export type PublicMessageSummary = {
-  uid: number;
+  uid: string;
   subject: string;
   from: string;
   to: string;
@@ -31,6 +31,8 @@ export type PublicMessageList = {
   folders: PublicFolder[];
   messages: PublicMessageSummary[];
   pagination: MailPagination;
+  /** Present when Inbox is served from Resend receiving for a fixed address. */
+  inboxAddress?: string | null;
 };
 
 export type PublicAttachment = {
@@ -40,7 +42,7 @@ export type PublicAttachment = {
 };
 
 export type PublicMessage = {
-  uid: number;
+  uid: string;
   folder: string;
   subject: string;
   from: string;
@@ -78,7 +80,7 @@ export type MailStatus = {
   senderEmail: string | null;
   testRecipients: string[];
   senderName: string | null;
-  /** True when Spacemail IMAP is configured for Inbox/Sent. Resend does not provide inbox access. */
+  /** True when Resend inbound email or Spacemail IMAP is configured for reading mail. */
   incomingConfigured: boolean;
   outgoing: { status: ConnectionState; error: string | null };
   incoming: { status: ConnectionState; error: string | null };
