@@ -95,11 +95,13 @@ export function CampaignQueueActions({
       {!simulationOnly && worker ? (
         <p className="text-xs text-muted-foreground">
           Worker:{" "}
-          {worker.status === "active"
+          {worker.status === "ready"
             ? "active"
-            : worker.status === "stale"
-              ? "stopped or unavailable"
-              : "unknown"}
+            : worker.status === "connecting"
+              ? "connecting"
+              : worker.status === "degraded"
+                ? "degraded"
+                : "stopped or unavailable"}
           {typeof cap === "number" ? ` · Daily cap ${cap.toLocaleString()}` : null}
           {typeof remaining === "number" ? ` (${remaining.toLocaleString()} remaining today)` : null}
         </p>

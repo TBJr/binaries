@@ -75,7 +75,7 @@ describe("CampaignQueueActions", () => {
         eligibleRecipientCount={12}
         dailySendCap={2000}
         dailySendUsage={{ used: 10, cap: 2000, remaining: 1990 }}
-        worker={{ status: "active", lastSeenAt: new Date().toISOString() }}
+        worker={{ status: "ready", lastSeenAt: new Date().toISOString() }}
       />,
     );
 

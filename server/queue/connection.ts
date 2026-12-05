@@ -11,9 +11,65 @@ import {
 } from "./redis-connection-options.js";
 import { maskRedisUrl } from "./redis-url.js";
 
-type RedisClient = Redis;
+export type RedisClient = Redis;
 
 let sharedConnection: RedisClient | null = null;
+
+export function getRedisClientStatus(client: Pick<RedisClient, "status">) {
+  return client.status;
+}
+
+/**
+ * Resolves when the ioredis client is ready to accept commands.
+ * Rejects on timeout with a sanitized message suitable for logs.
+ */
+export async function waitForRedisReady(
+  client: RedisClient,
+  options: { timeoutMs?: number; label?: string } = {},
+): Promise<void> {
+  const timeoutMs = options.timeoutMs ?? 20_000;
+  const label = options.label ?? "redis";
+
+  if (client.status === "ready") return;
+
+  await new Promise<void>((resolve, reject) => {
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(new Error(`[${label}] Redis not ready within ${timeoutMs}ms (status=${client.status})`));
+    }, timeoutMs);
+
+    const onReady = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve();
+    };
+
+    const onEnd = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(new Error(`[${label}] Redis connection ended before ready (status=${client.status})`));
+    };
+
+    const cleanup = () => {
+      clearTimeout(timer);
+      client.off("ready", onReady);
+      client.off("end", onEnd);
+    };
+
+    client.once("ready", onReady);
+    client.once("end", onEnd);
+
+    // Status may flip to ready between the initial check and listener attach.
+    if (client.status === "ready") {
+      onReady();
+    }
+  });
+}
 
 function sanitizeRedisError(message: string) {
   return message.replace(/rediss?:\/\/\S+/gi, "[redis-url]");
