@@ -1,5 +1,6 @@
 import { ListOrdered } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 
 import { QueueJobsTable } from "@/components/queue/QueueJobsTable";
 import { QueueStats } from "@/components/queue/QueueStats";
@@ -13,6 +14,8 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { fetchQueueJobs, fetchQueueOverview, QueueApiError, type DeliveryJobStatus } from "@/lib/queue-api";
 
 export function QueuePage() {
+  const [searchParams] = useSearchParams();
+  const campaignIdFilter = searchParams.get("campaignId") ?? undefined;
   const [overview, setOverview] = useState<Awaited<ReturnType<typeof fetchQueueOverview>> | null>(null);
   const [jobs, setJobs] = useState<Awaited<ReturnType<typeof fetchQueueJobs>>["jobs"]>([]);
   const [loading, setLoading] = useState(true);
@@ -23,14 +26,19 @@ export function QueuePage() {
   const fetchData = useCallback(() => {
     return Promise.all([
       fetchQueueOverview(),
-      fetchQueueJobs({ page, limit: 25, status: status || undefined }),
+      fetchQueueJobs({
+        page,
+        limit: 25,
+        status: status || undefined,
+        campaignId: campaignIdFilter,
+      }),
     ]).then(([overviewRes, jobsRes]) => {
       setOverview(overviewRes);
       setJobs(jobsRes.jobs);
       setTotalPages(jobsRes.pagination.totalPages);
       setError(null);
     });
-  }, [page, status]);
+  }, [page, status, campaignIdFilter]);
 
   useEffect(() => {
     let cancelled = false;
@@ -74,15 +82,38 @@ export function QueuePage() {
           }
           notice={
             overview
-              ? `Queue ${overview.queueEnabled ? "enabled" : "disabled"} · ${
-                  overview.simulationOnly ? "Simulation-only mode" : "Live delivery mode"
-                }${overview.dailySendCap ? ` · Daily cap ${overview.dailySendCap}` : ""}`
+              ? [
+                  `Queue ${overview.queueEnabled ? "enabled" : "disabled"}`,
+                  overview.simulationOnly ? "Simulation-only mode" : "Live delivery mode",
+                  overview.dailySendUsage
+                    ? `Daily cap ${overview.dailySendUsage.used}/${overview.dailySendUsage.cap} used`
+                    : overview.dailySendCap
+                      ? `Daily cap ${overview.dailySendCap}`
+                      : null,
+                  overview.worker
+                    ? `Worker ${
+                        overview.worker.status === "active"
+                          ? "active"
+                          : overview.worker.status === "stale"
+                            ? "stopped or unavailable"
+                            : "unknown"
+                      }`
+                    : null,
+                  campaignIdFilter ? `Campaign ${campaignIdFilter.slice(0, 8)}…` : null,
+                ]
+                  .filter(Boolean)
+                  .join(" · ")
               : undefined
           }
         />
 
         {overview ? (
-          <QueueStats stats={overview.stats} simulationOnly={overview.simulationOnly} />
+          <QueueStats
+            stats={overview.stats}
+            simulationOnly={overview.simulationOnly}
+            dailySendUsage={overview.dailySendUsage}
+            worker={overview.worker}
+          />
         ) : null}
 
         <div className="flex flex-wrap gap-2">
@@ -99,11 +130,13 @@ export function QueuePage() {
             <option value="pending">Pending</option>
             <option value="queued">Queued</option>
             <option value="processing">Processing</option>
+            <option value="retry_wait">Retrying / deferred</option>
             <option value="simulation_completed">Simulation completed</option>
             <option value="simulation_failed">Simulation failed</option>
-            <option value="delivered">Delivered</option>
+            <option value="delivered">Delivered (provider accepted)</option>
             <option value="send_failed">Send failed</option>
             <option value="skipped">Skipped</option>
+            <option value="cancelled">Cancelled</option>
           </select>
         </div>
 

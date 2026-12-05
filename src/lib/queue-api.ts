@@ -28,6 +28,51 @@ export type DeliveryJob = {
   recipientEmail: string | null;
 };
 
+export type DailySendUsage = {
+  used: number;
+  cap: number;
+  remaining: number;
+};
+
+export type WorkerHealth = {
+  status: "active" | "stale" | "unknown";
+  lastSeenAt: string | null;
+};
+
+export type QueueOverview = {
+  stats: Record<string, number>;
+  queueEnabled: boolean;
+  simulationOnly: boolean;
+  dailySendCap?: number;
+  dailySendUsage?: DailySendUsage | null;
+  worker?: WorkerHealth;
+};
+
+export type CampaignQueueSummary = {
+  campaign: {
+    id: string;
+    status: string;
+    queuePaused: boolean;
+    queueGeneration: number;
+    enqueuedAt: string | null;
+    eligibleRecipientCount?: number | null;
+  };
+  jobCounts: Array<{ status: string; count: number }>;
+  recentErrors?: Array<{
+    id: string;
+    status: string;
+    lastErrorCode: string | null;
+    lastErrorMessage: string | null;
+    skipReason: string | null;
+    providerMessageId: string | null;
+    updatedAt: string;
+  }>;
+  simulationOnly: boolean;
+  dailySendCap?: number;
+  dailySendUsage?: DailySendUsage | null;
+  worker?: WorkerHealth;
+};
+
 export class QueueApiError extends Error {
   status: number;
   constructor(message: string, status: number) {
@@ -52,12 +97,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export function fetchQueueOverview() {
-  return request<{
-    stats: Record<string, number>;
-    queueEnabled: boolean;
-    simulationOnly: boolean;
-    dailySendCap?: number;
-  }>("/api/queue/overview");
+  return request<QueueOverview>("/api/queue/overview");
 }
 
 /** @deprecated Prefer enqueueCampaignQueue — name kept for call sites. */
@@ -89,6 +129,10 @@ export function fetchQueueJob(id: string) {
   return request<{ job: DeliveryJob; recipientEmail: string | null; events: unknown[] }>(
     `/api/queue/jobs/${id}`,
   );
+}
+
+export function fetchCampaignQueueSummary(campaignId: string) {
+  return request<CampaignQueueSummary>(`/api/campaigns/${campaignId}/queue`);
 }
 
 export function enqueueCampaignSimulation(campaignId: string) {

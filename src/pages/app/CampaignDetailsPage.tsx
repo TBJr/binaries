@@ -18,7 +18,19 @@ import {
   type Campaign,
   type CampaignEvent,
 } from "@/lib/campaigns-api";
-import { fetchQueueOverview } from "@/lib/queue-api";
+import {
+  fetchCampaignQueueSummary,
+  fetchQueueOverview,
+  type CampaignQueueSummary,
+} from "@/lib/queue-api";
+
+function jobCountMap(summary: CampaignQueueSummary | null) {
+  const map: Record<string, number> = {};
+  for (const row of summary?.jobCounts ?? []) {
+    map[row.status] = row.count;
+  }
+  return map;
+}
 
 export function CampaignDetailsPage() {
   const { campaignId } = useParams<{ campaignId: string }>();
@@ -31,6 +43,7 @@ export function CampaignDetailsPage() {
   const [busy, setBusy] = useState(false);
   const [queueEnabled, setQueueEnabled] = useState(false);
   const [simulationOnly, setSimulationOnly] = useState(true);
+  const [queueSummary, setQueueSummary] = useState<CampaignQueueSummary | null>(null);
 
   const load = useCallback(() => {
     if (!campaignId) return;
@@ -45,6 +58,9 @@ export function CampaignDetailsPage() {
       .catch((err) => {
         setError(err instanceof CampaignApiError ? err.message : "Campaign not found");
       });
+    fetchCampaignQueueSummary(campaignId)
+      .then(setQueueSummary)
+      .catch(() => setQueueSummary(null));
   }, [campaignId]);
 
   useEffect(() => {
@@ -56,6 +72,16 @@ export function CampaignDetailsPage() {
       })
       .catch(() => setQueueEnabled(false));
   }, [load]);
+
+  useEffect(() => {
+    if (!campaignId) return;
+    const timer = setInterval(() => {
+      fetchCampaignQueueSummary(campaignId)
+        .then(setQueueSummary)
+        .catch(() => undefined);
+    }, 5000);
+    return () => clearInterval(timer);
+  }, [campaignId]);
 
   const revertToDraft = async () => {
     if (!campaign) return;
@@ -179,13 +205,64 @@ export function CampaignDetailsPage() {
               <CardHeader>
                 <CardTitle>{simulationOnly ? "Simulation queue" : "Delivery queue"}</CardTitle>
               </CardHeader>
-              <CardContent>
+              <CardContent className="space-y-4">
                 <CampaignQueueActions
                   campaign={campaign}
                   queueEnabled={queueEnabled}
                   simulationOnly={simulationOnly}
+                  eligibleRecipientCount={eligibleCount}
+                  dailySendCap={queueSummary?.dailySendCap}
+                  dailySendUsage={queueSummary?.dailySendUsage}
+                  worker={queueSummary?.worker}
                   onUpdated={load}
                 />
+                {queueSummary ? (
+                  <div className="space-y-3 border-t pt-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="text-sm font-medium">Job outcomes</p>
+                      <Button asChild size="sm" variant="outline">
+                        <Link to={`/app/queue/?campaignId=${campaign.id}`}>View jobs in queue</Link>
+                      </Button>
+                    </div>
+                    {!simulationOnly ? (
+                      <p className="text-xs text-muted-foreground">
+                        Delivered means Resend accepted the message. Match provider message IDs in Resend’s
+                        Sending view.
+                      </p>
+                    ) : null}
+                    <ul className="grid gap-2 text-sm sm:grid-cols-2 lg:grid-cols-3">
+                      {Object.entries(jobCountMap(queueSummary)).map(([status, count]) => (
+                        <li key={status} className="rounded-md border px-3 py-2">
+                          <span className="text-muted-foreground">{status.replaceAll("_", " ")}</span>
+                          <span className="ml-2 font-medium tabular-nums">{count}</span>
+                        </li>
+                      ))}
+                    </ul>
+                    {(queueSummary.recentErrors?.length ?? 0) > 0 ? (
+                      <div className="space-y-2">
+                        <p className="text-sm font-medium">Recent failures / skips</p>
+                        <ul className="space-y-2 text-sm">
+                          {queueSummary.recentErrors?.map((row) => (
+                            <li key={row.id} className="border-b pb-2">
+                              <Link className="font-mono text-xs underline" to={`/app/queue/jobs/${row.id}/`}>
+                                {row.id.slice(0, 8)}…
+                              </Link>
+                              <span className="mx-2 text-muted-foreground">{row.status}</span>
+                              <span className="text-destructive">
+                                {row.lastErrorMessage || row.skipReason || row.lastErrorCode || "—"}
+                              </span>
+                              {row.providerMessageId ? (
+                                <p className="break-all text-xs text-muted-foreground">
+                                  Provider id: {row.providerMessageId}
+                                </p>
+                              ) : null}
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    ) : null}
+                  </div>
+                ) : null}
               </CardContent>
             </Card>
             <Card className="lg:col-span-2">

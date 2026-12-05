@@ -23,7 +23,8 @@ export type SimulationSkipReason =
 
 export type SimulationResult =
   | { outcome: "completed" }
-  | { outcome: "skipped"; reason: SimulationSkipReason; message: string }
+  | { outcome: "skipped"; reason: Exclude<SimulationSkipReason, "campaign_paused">; message: string }
+  | { outcome: "paused"; message: string }
   | { outcome: "failed"; code: string; message: string; retryable: boolean };
 
 export async function recheckRecipientEligibility(
@@ -114,10 +115,9 @@ export async function simulateDeliveryJob(
     };
   }
 
-  if (campaign.queuePaused) {
+  if (campaign.queuePaused || campaign.status === "paused") {
     return {
-      outcome: "skipped",
-      reason: "campaign_paused",
+      outcome: "paused",
       message: "Campaign is paused",
     };
   }
@@ -181,6 +181,38 @@ export async function persistSimulationOutcome(
       deliveryJobId,
       eventType: "job_simulation_completed",
       metadata: { attemptNumber },
+    });
+    return;
+  }
+
+  if (result.outcome === "paused") {
+    await db.insert(deliveryJobAttempts).values({
+      id: attemptId,
+      deliveryJobId,
+      attemptNumber,
+      status: "skipped",
+      startedAt: now,
+      finishedAt: now,
+      errorCode: "campaign_paused",
+      errorMessage: result.message,
+    });
+    await db
+      .update(deliveryJobs)
+      .set({
+        status: "queued",
+        bullmqJobId: null,
+        attemptCount: attemptNumber,
+        finishedAt: null,
+        updatedAt: now,
+        lastErrorCode: "campaign_paused",
+        lastErrorMessage: result.message,
+        skipReason: null,
+      })
+      .where(eq(deliveryJobs.id, deliveryJobId));
+    await recordQueueEvent(db, {
+      deliveryJobId,
+      eventType: "job_paused_requeued",
+      metadata: { reason: "campaign_paused" },
     });
     return;
   }
