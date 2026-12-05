@@ -29,6 +29,10 @@ export const CONTACT_LIMITS = {
   listDefaultLimit: 25,
   listMaxLimit: 100,
   bulkMaxIds: 200,
+  /** Max contacts a matchAll bulk action may touch in one request. */
+  bulkMatchAllMax: 10_000,
+  /** Internal page size when applying matchAll bulk actions. */
+  bulkFilterChunkSize: 500,
 } as const;
 
 const emailSchema = z
@@ -95,14 +99,39 @@ export const updateContactListSchema = z.object({
   isTestList: z.boolean().optional(),
 });
 
-export const listMembersBodySchema = z.object({
+const bulkMatchAllFiltersSchema = z.object({
+  matchAll: z.literal(true),
+  q: z.string().max(200).optional(),
+  status: z.enum(["subscribed", "unsubscribed"]).optional(),
+  listId: z.string().uuid().optional(),
+  scope: z.enum(["all"]).optional(),
+});
+
+export const listMembersIdsBodySchema = z.object({
   contactIds: z.array(z.string().uuid()).min(1).max(CONTACT_LIMITS.bulkMaxIds),
 });
 
-export const bulkContactActionSchema = z.object({
-  contactIds: z.array(z.string().uuid()).min(1).max(CONTACT_LIMITS.bulkMaxIds),
-  listId: z.string().uuid().optional(),
-});
+export const listMembersBodySchema = z.union([
+  listMembersIdsBodySchema,
+  bulkMatchAllFiltersSchema,
+]);
+
+export const bulkContactActionSchema = z.union([
+  z.object({
+    contactIds: z.array(z.string().uuid()).min(1).max(CONTACT_LIMITS.bulkMaxIds),
+    listId: z.string().uuid().optional(),
+  }),
+  bulkMatchAllFiltersSchema,
+]);
+
+export type BulkContactActionInput = z.infer<typeof bulkContactActionSchema>;
+export type ListMembersBodyInput = z.infer<typeof listMembersBodySchema>;
+
+export function isBulkMatchAll(
+  input: BulkContactActionInput | ListMembersBodyInput,
+): input is z.infer<typeof bulkMatchAllFiltersSchema> {
+  return "matchAll" in input && input.matchAll === true;
+}
 
 export const listContactIdsQuerySchema = z.object({
   q: z.string().max(200).optional(),

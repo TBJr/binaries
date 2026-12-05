@@ -9,9 +9,10 @@ import { clientIpFromRequest, userAgentFromRequest } from "../lib/request-contex
 import { canViewAllRecipients, isSuperAdminRole, resolveRecipientOwnerId } from "../lib/org-workspace.js";
 import { getSessionUser } from "../lib/session.js";
 import { recordAuditEvent } from "../services/audit-log.js";
-import { serializeContact } from "../services/contacts.js";
+import { BulkMatchAllTooLargeError, serializeContact } from "../services/contacts.js";
 import {
   addContactsToList,
+  addContactsToListByFilter,
   createContactList,
   deleteContactList,
   getContactListById,
@@ -24,7 +25,9 @@ import {
 } from "../services/contact-lists.js";
 import {
   createContactListSchema,
+  isBulkMatchAll,
   listMembersBodySchema,
+  listMembersIdsBodySchema,
   updateContactListSchema,
 } from "../validation/contacts.js";
 
@@ -183,14 +186,21 @@ export function registerContactListRoutes(app: Hono) {
     if (!parsed.success) return c.json(validationError(parsed.error), 400);
 
     const ownerId = resolveRecipientOwnerId(user);
-    const result = await addContactsToList(
-      db,
-      ownerId,
-      params.data.id,
-      parsed.data.contactIds,
-    );
-    if (!result) return c.json({ error: "List not found" }, 404);
-    return c.json(result);
+    try {
+      if (isBulkMatchAll(parsed.data)) {
+        const result = await addContactsToListByFilter(db, ownerId, params.data.id, parsed.data);
+        if (!result) return c.json({ error: "List not found" }, 404);
+        return c.json(result);
+      }
+      const result = await addContactsToList(db, ownerId, params.data.id, parsed.data.contactIds);
+      if (!result) return c.json({ error: "List not found" }, 404);
+      return c.json(result);
+    } catch (error) {
+      if (error instanceof BulkMatchAllTooLargeError) {
+        return c.json({ error: error.message, matched: error.matched, max: error.max }, 400);
+      }
+      throw error;
+    }
   });
 
   app.delete("/api/contact-lists/:id/contacts/:contactId", async (c) => {
@@ -220,7 +230,7 @@ export function registerContactListRoutes(app: Hono) {
     if (!params.success) return c.json({ error: "List not found" }, 404);
 
     const body = await c.req.json().catch(() => null);
-    const parsed = listMembersBodySchema.safeParse(body);
+    const parsed = listMembersIdsBodySchema.safeParse(body);
     if (!parsed.success) return c.json(validationError(parsed.error), 400);
 
     const ownerId = resolveRecipientOwnerId(user);

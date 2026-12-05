@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, ilike, inArray, ne, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, ilike, inArray, lt, ne, or, sql } from "drizzle-orm";
 
 import type { Database } from "../db/index.js";
 import {
@@ -14,13 +14,24 @@ import { AUDIT_ACTIONS } from "../lib/audit-taxonomy.js";
 import { CONTACT_LIMITS, type SubscriptionStatus } from "../validation/contacts.js";
 import { recordAuditEvent } from "./audit-log.js";
 
-type ContactListFilters = {
+export type ContactListFilters = {
   q?: string;
   status?: "subscribed" | "unsubscribed";
   listId?: string;
 };
 
-async function contactFilterConditions(
+export class BulkMatchAllTooLargeError extends Error {
+  readonly matched: number;
+  readonly max: number;
+  constructor(matched: number, max = CONTACT_LIMITS.bulkMatchAllMax) {
+    super(`Too many matching contacts (${matched}). Narrow filters to ${max} or fewer.`);
+    this.name = "BulkMatchAllTooLargeError";
+    this.matched = matched;
+    this.max = max;
+  }
+}
+
+export async function contactFilterConditions(
   db: Database,
   userId: string | null,
   options: ContactListFilters,
@@ -64,6 +75,60 @@ async function contactFilterConditions(
   }
 
   return conditions;
+}
+
+async function countMatchingContacts(
+  db: Database,
+  userId: string | null,
+  filters: ContactListFilters,
+) {
+  const conditions = await contactFilterConditions(db, userId, filters);
+  if (!conditions) return { conditions: null, total: 0 };
+  const whereClause = and(...conditions);
+  const [countRow] = await db
+    .select({ count: sql<number>`count(*)::int` })
+    .from(contacts)
+    .where(whereClause);
+  return { conditions, total: countRow?.count ?? 0, whereClause };
+}
+
+export async function* iterateMatchingContactIdChunks(
+  db: Database,
+  userId: string | null,
+  filters: ContactListFilters,
+  chunkSize = CONTACT_LIMITS.bulkFilterChunkSize,
+): AsyncGenerator<{ ids: string[]; total: number }> {
+  const counted = await countMatchingContacts(db, userId, filters);
+  if (!counted.conditions || counted.total === 0) {
+    return;
+  }
+  if (counted.total > CONTACT_LIMITS.bulkMatchAllMax) {
+    throw new BulkMatchAllTooLargeError(counted.total);
+  }
+
+  // Keyset pagination stays correct when callers delete matching rows mid-iteration.
+  let cursor: { createdAt: Date; id: string } | null = null;
+  let yielded = 0;
+  while (yielded < counted.total) {
+    const cursorFilter = cursor
+      ? or(
+          lt(contacts.createdAt, cursor.createdAt),
+          and(eq(contacts.createdAt, cursor.createdAt), lt(contacts.id, cursor.id)),
+        )
+      : undefined;
+    const pageWhere = cursorFilter ? and(counted.whereClause, cursorFilter) : counted.whereClause;
+    const rows: Array<{ id: string; createdAt: Date }> = await db
+      .select({ id: contacts.id, createdAt: contacts.createdAt })
+      .from(contacts)
+      .where(pageWhere)
+      .orderBy(desc(contacts.createdAt), desc(contacts.id))
+      .limit(chunkSize);
+    if (rows.length === 0) break;
+    yield { ids: rows.map((row) => row.id), total: counted.total };
+    const last: { id: string; createdAt: Date } = rows[rows.length - 1]!;
+    cursor = { createdAt: last.createdAt, id: last.id };
+    yielded += rows.length;
+  }
 }
 
 export type ContactRow = typeof contacts.$inferSelect;
@@ -523,7 +588,84 @@ export async function bulkUnsubscribeContacts(
   for (const id of ids) {
     await unsubscribeContact(db, userId, id, actorUserId);
   }
-  return { updated: ids.length };
+  return { matched: ids.length, updated: ids.length, skipped: 0 };
+}
+
+async function unsubscribeContactChunk(
+  db: Database,
+  userId: string | null,
+  contactIds: string[],
+  actorUserId?: string,
+) {
+  if (contactIds.length === 0) return 0;
+  const rows = await db
+    .select({
+      id: contacts.id,
+      userId: contacts.userId,
+      email: contacts.email,
+    })
+    .from(contacts)
+    .where(userId ? and(eq(contacts.userId, userId), inArray(contacts.id, contactIds)) : inArray(contacts.id, contactIds));
+
+  if (rows.length === 0) return 0;
+
+  await db
+    .update(contacts)
+    .set({ subscriptionStatus: "unsubscribed", updatedAt: new Date() })
+    .where(inArray(contacts.id, rows.map((row) => row.id)));
+
+  const consent = resolveSubscribedConsent({});
+  await db.insert(contactConsentEvents).values(
+    rows.map((row) => ({
+      id: crypto.randomUUID(),
+      userId: row.userId,
+      contactId: row.id,
+      eventType: "consent_withdrawn" as const,
+      source: "manual_unsubscribe",
+      occurredAt: new Date(),
+      metadata: { method: consent.consentMethod, bulk: true },
+    })),
+  );
+
+  for (const row of rows) {
+    await db
+      .insert(emailSuppressions)
+      .values({
+        id: crypto.randomUUID(),
+        userId: row.userId,
+        email: row.email,
+        reason: "unsubscribed",
+      })
+      .onConflictDoUpdate({
+        target: [emailSuppressions.userId, emailSuppressions.email],
+        set: { reason: "unsubscribed", updatedAt: new Date() },
+      });
+  }
+
+  await recordAuditEvent(db, {
+    action: AUDIT_ACTIONS.contactUpdated,
+    category: "CONTACT",
+    actorUserId: actorUserId ?? rows[0]?.userId,
+    resourceType: "contact_bulk_unsubscribe",
+    metadata: { updated: rows.length },
+  });
+
+  return rows.length;
+}
+
+export async function bulkUnsubscribeByFilter(
+  db: Database,
+  userId: string | null,
+  filters: ContactListFilters,
+  actorUserId?: string,
+) {
+  let matched = 0;
+  let updated = 0;
+  for await (const chunk of iterateMatchingContactIdChunks(db, userId, filters)) {
+    matched = chunk.total;
+    updated += await unsubscribeContactChunk(db, userId, chunk.ids, actorUserId);
+  }
+  return { matched, updated, skipped: 0 };
 }
 
 export async function subscribeContact(
@@ -609,7 +751,106 @@ export async function bulkSubscribeContacts(
     if (result.changed) updated += 1;
   }
 
-  return { updated, skipped };
+  return { matched: owned.length, updated, skipped };
+}
+
+async function subscribeContactChunk(
+  db: Database,
+  userId: string | null,
+  contactIds: string[],
+  actorUserId?: string,
+) {
+  if (contactIds.length === 0) {
+    return { updated: 0, skipped: [] as { id: string; reason: "suppressed" }[] };
+  }
+
+  const rows = await db
+    .select({
+      id: contacts.id,
+      userId: contacts.userId,
+      email: contacts.email,
+      subscriptionStatus: contacts.subscriptionStatus,
+    })
+    .from(contacts)
+    .where(userId ? and(eq(contacts.userId, userId), inArray(contacts.id, contactIds)) : inArray(contacts.id, contactIds));
+
+  if (rows.length === 0) {
+    return { updated: 0, skipped: [] as { id: string; reason: "suppressed" }[] };
+  }
+
+  const ownerIds = [...new Set(rows.map((row) => row.userId))];
+  const emails = [...new Set(rows.map((row) => row.email))];
+  const suppressedRows = await db
+    .select({
+      userId: emailSuppressions.userId,
+      email: emailSuppressions.email,
+    })
+    .from(emailSuppressions)
+    .where(
+      and(inArray(emailSuppressions.userId, ownerIds), inArray(emailSuppressions.email, emails)),
+    );
+  const suppressedKeys = new Set(suppressedRows.map((row) => `${row.userId}:${row.email}`));
+
+  const skipped: { id: string; reason: "suppressed" }[] = [];
+  const toUpdate: typeof rows = [];
+  for (const row of rows) {
+    if (suppressedKeys.has(`${row.userId}:${row.email}`)) {
+      skipped.push({ id: row.id, reason: "suppressed" });
+      continue;
+    }
+    if (row.subscriptionStatus === "subscribed") continue;
+    toUpdate.push(row);
+  }
+
+  if (toUpdate.length > 0) {
+    await db
+      .update(contacts)
+      .set({ subscriptionStatus: "subscribed", updatedAt: new Date() })
+      .where(inArray(contacts.id, toUpdate.map((row) => row.id)));
+
+    const consent = resolveSubscribedConsent({});
+    await db.insert(contactConsentEvents).values(
+      toUpdate.map((row) => ({
+        id: crypto.randomUUID(),
+        userId: row.userId,
+        contactId: row.id,
+        eventType: "consent_granted" as const,
+        source: consent.consentSource,
+        occurredAt: new Date(consent.consentOccurredAt),
+        metadata: { method: consent.consentMethod, bulk: true },
+      })),
+    );
+
+    await recordAuditEvent(db, {
+      action: AUDIT_ACTIONS.contactUpdated,
+      category: "CONTACT",
+      actorUserId: actorUserId ?? toUpdate[0]?.userId,
+      resourceType: "contact_bulk_subscribe",
+      metadata: { updated: toUpdate.length, skipped: skipped.length },
+    });
+  }
+
+  return { updated: toUpdate.length, skipped };
+}
+
+export async function bulkSubscribeByFilter(
+  db: Database,
+  userId: string | null,
+  filters: ContactListFilters,
+  actorUserId?: string,
+) {
+  let matched = 0;
+  let updated = 0;
+  const skipped: { id: string; reason: "suppressed" }[] = [];
+
+  for await (const chunk of iterateMatchingContactIdChunks(db, userId, filters)) {
+    matched = chunk.total;
+    const result = await subscribeContactChunk(db, userId, chunk.ids, actorUserId);
+    updated += result.updated;
+    skipped.push(...result.skipped);
+  }
+
+  return { matched, updated, skipped };
 }
 
 export async function listContactIds(
@@ -661,5 +902,35 @@ export async function bulkDeleteContacts(
       resourceId: row.id,
     });
   }
-  return { deleted: result.length };
+  return { matched: contactIds.length, deleted: result.length, skipped: contactIds.length - result.length };
+}
+
+export async function bulkDeleteByFilter(
+  db: Database,
+  userId: string | null,
+  filters: ContactListFilters,
+  actorUserId?: string,
+) {
+  let matched = 0;
+  let deleted = 0;
+
+  for await (const chunk of iterateMatchingContactIdChunks(db, userId, filters)) {
+    matched = chunk.total;
+    const result = await db
+      .delete(contacts)
+      .where(userId ? and(eq(contacts.userId, userId), inArray(contacts.id, chunk.ids)) : inArray(contacts.id, chunk.ids))
+      .returning({ id: contacts.id, userId: contacts.userId });
+    deleted += result.length;
+    if (result.length > 0) {
+      await recordAuditEvent(db, {
+        action: AUDIT_ACTIONS.contactDeleted,
+        category: "CONTACT",
+        actorUserId: actorUserId ?? result[0]?.userId,
+        resourceType: "contact_bulk_delete",
+        metadata: { deleted: result.length },
+      });
+    }
+  }
+
+  return { matched, deleted, skipped: Math.max(0, matched - deleted) };
 }
