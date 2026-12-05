@@ -39,6 +39,7 @@ const config: MailConfig = {
   imapPort: 993,
   imapSecure: true,
   imapConfigured: true,
+  resendInboundEmail: null,
   email: "inbox@spacemail.example",
   password: "secret",
   resendApiKey: "re_test_key",

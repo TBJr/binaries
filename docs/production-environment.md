@@ -36,6 +36,7 @@ Never prefix secrets with `VITE_`.
 | `SMTP_FROM` | Auth email From address | Required if smtp | Vercel API, Railway | No | Valid address when using a non-Resend SMTP server. |
 | `RESEND_API_KEY` | Resend API credential | Required if `AUTH_EMAIL_DELIVERY=resend` or mailbox sending is used | Vercel API, Railway | **Yes** | Resend delivery uses its HTTPS API; keep server-side only and never use a `VITE_` variable. |
 | `RESEND_FROM_EMAIL` | Verified outbound / transactional sender | Required if Resend is used | Vercel API, Railway | No | Auth, Settings tests, and composer default From. Prefer a verified sending subdomain (SPF/DKIM). Keep this as the transactional sender (e.g. `support@…`) when campaigns use a separate address. |
+| `RESEND_INBOUND_EMAIL` | Resend receiving Inbox address | Optional | **Vercel API** | No | Exact address for Resend `GET /emails/receiving?to=` (case-sensitive). Production sales inbox: `sales@mail.binaries.nl`. Requires `RESEND_API_KEY` with **receiving** permission (send-only keys cannot list inbound mail). Other Resend inboxes (e.g. `security@…`) are not shown. |
 | `CAMPAIGN_FROM_EMAIL` | Campaign delivery From | Optional | **Railway worker** | No | When set (e.g. `sales@mail.binaries.nl`), live campaign sends use this From. Does not change auth or Settings test From. |
 | `CAMPAIGN_REPLY_TO_EMAIL` | Campaign delivery Reply-To | Optional | **Railway worker** | No | When set, used as Reply-To on campaign messages. If unset, Reply-To mirrors the resolved campaign From. |
 | `DATABASE_URL` | PostgreSQL for Drizzle/Better Auth | **Required** | Shared (Vercel + Railway) | **Yes** | Neon pooled URL with `sslmode=require` for the running app. See `docs/DATABASE-CONNECTIVITY.md`. |
@@ -54,7 +55,7 @@ Never prefix secrets with `VITE_`.
 | `SPACEMAIL_IMAP_HOST` | Incoming mailbox IMAP host | Required for Inbox/Sent | Vercel API | No | Must be `mail.spacemail.com`. Resend is outbound only and does not provide inbox/IMAP access; without these vars, Inbox/Sent stay unavailable and Sending history holds outbound records. |
 | `SPACEMAIL_IMAP_PORT` | IMAP port | Required for mailbox | Vercel API | No | `993` with `SPACEMAIL_IMAP_SECURE=true`. |
 | `SPACEMAIL_IMAP_SECURE` | IMAP TLS | Required for mailbox | Vercel API | No | |
-| `SPACEMAIL_EMAIL` | Incoming mailbox login / default Reply-To for non-campaign mail | Required for mailbox | Vercel API | No | Composer/Settings default Reply-To. Campaign Reply-To uses `CAMPAIGN_REPLY_TO_EMAIL` (or campaign From) when configured on the worker. |
+| `SPACEMAIL_EMAIL` | Spacemail IMAP login / default Reply-To for non-campaign mail | Required for IMAP Sent/folders | Vercel API | No | Still used for Spacemail IMAP Sent and folder browsing. Composer/Settings default Reply-To when set. Prefer `RESEND_INBOUND_EMAIL` for the app Inbox when using Resend receiving. |
 | `SPACEMAIL_PASSWORD` | Mailbox password | Required for mailbox | Vercel API | **Yes** | |
 | `SPACEMAIL_SENDER_NAME` | Display name for sends | Optional | Vercel API | No | |
 | `MAIL_TEST_RECIPIENTS` | Optional allowlist for single-recipient test sends | Optional | Vercel API | No | Comma-separated; legacy `SPACEMAIL_TEST_RECIPIENTS` and `SPACEMAIL_TEST_RECIPIENT` are supported. |
@@ -88,7 +89,7 @@ All of **server core** from `server/env.ts`, plus queue vars if campaigns/queue 
 - `DATABASE_URL`, `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`, `FRONTEND_URL`
 - `AUTH_EMAIL_DELIVERY`, `RESEND_*` (when using Resend for auth mail)
 - `QUEUE_ENABLED`, `QUEUE_SIMULATION_ONLY`, `QUEUE_DAILY_SEND_CAP`, `REDIS_URL`, `QUEUE_NAMESPACE`
-- `RESEND_*` for outbound Resend mail; `SMTP_*` to enable Spacemail SMTP selection; `SPACEMAIL_IMAP_*`, `SPACEMAIL_EMAIL`, `SPACEMAIL_PASSWORD` only for inbox and sent-folder access.
+- `RESEND_*` for outbound Resend mail; `RESEND_INBOUND_EMAIL` for the app Inbox via Resend receiving; `SMTP_*` to enable Spacemail SMTP selection; `SPACEMAIL_IMAP_*`, `SPACEMAIL_EMAIL`, `SPACEMAIL_PASSWORD` for Spacemail IMAP Sent/folders (optional if only Resend inbound Inbox is needed).
 - `APP_NAME`, `APP_COMPANY_NAME` (optional)
 
 BullMQ **workers do not run inside Vercel Functions**; enqueue/API operations use Redis from Vercel; processing runs on Railway.
@@ -129,6 +130,7 @@ Same as worker for queue/Redis (`loadWorkerEnv()`). Does not send mail itself. M
 | Redis | Required for queue enqueue/status when `QUEUE_ENABLED=true`. |
 | IMAP | Runs in API handlers; subject to serverless timeouts — large mailboxes may need pagination limits in app code. |
 | Individual / test send | Uses Resend; Settings test-list stays small and sync on Vercel. |
+| Inbox | Resend receiving when `RESEND_INBOUND_EMAIL` is set (filtered to that address); otherwise Spacemail IMAP `INBOX`. |
 | Campaign send | Simulation when `QUEUE_SIMULATION_ONLY=true`; live BullMQ delivery when `false`. |
 
 ## Validation

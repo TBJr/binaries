@@ -112,7 +112,7 @@ Key groups:
 | Database | `DATABASE_URL` |
 | Queue | `QUEUE_ENABLED`, `QUEUE_SIMULATION_ONLY`, `QUEUE_DAILY_SEND_CAP`, `REDIS_URL`, `QUEUE_NAMESPACE` |
 | Campaign sender (worker) | Optional `CAMPAIGN_FROM_EMAIL`, `CAMPAIGN_REPLY_TO_EMAIL` (live campaign From/Reply-To; does not change auth From) |
-| Mailbox | `RESEND_*`, optional `SMTP_*` provider, optional `SPACEMAIL_IMAP_*` mailbox, optional `MAIL_TEST_RECIPIENTS` |
+| Mailbox | `RESEND_*`, optional `RESEND_INBOUND_EMAIL` (Resend receiving Inbox), optional `SMTP_*` provider, optional `SPACEMAIL_IMAP_*` mailbox, optional `MAIL_TEST_RECIPIENTS` |
 
 `BETTER_AUTH_URL` and `FRONTEND_URL` must match the origin users visit. Trusted origins include apex/www pairs for public domains.
 
@@ -142,7 +142,7 @@ Queue names default to `{QUEUE_NAMESPACE}-campaign-dispatch` and `{QUEUE_NAMESPA
 
 - **Auth emails:** `AUTH_EMAIL_DELIVERY=console` logs links in development.
 - **Outbound mail:** set `RESEND_API_KEY` and a Resend-verified `RESEND_FROM_EMAIL`. Use a dedicated sending subdomain with Resend's SPF/DKIM DNS records to isolate legitimate sending reputation; this is not a way to bypass spam or abuse controls. Resend is outbound only.
-- **Operational mailbox (Inbox / Sent):** configure `SPACEMAIL_IMAP_*`, `SPACEMAIL_EMAIL`, and `SPACEMAIL_PASSWORD`. Resend does not provide inbox or IMAP access; Spacemail IMAP is required for Inbox and the Sent folder. Outbound accepts without IMAP still appear under Sending history. Sender display name defaults to `APP_COMPANY_NAME` or `APP_NAME`.
+- **Operational mailbox (Inbox / Sent):** set `RESEND_INBOUND_EMAIL` (e.g. `sales@mail.binaries.nl`) with a Resend API key that can **receive** mail to show that address in the app Inbox (other Resend inboxes are filtered out). Optionally configure `SPACEMAIL_IMAP_*`, `SPACEMAIL_EMAIL`, and `SPACEMAIL_PASSWORD` for Spacemail IMAP Sent/folders. Outbound accepts without IMAP still appear under Sending history. Sender display name defaults to `APP_COMPANY_NAME` or `APP_NAME`.
 - **Access:** only the **super admin** can view or change mailbox provider configuration (Resend/Spacemail). The system **admin** role can send controlled test messages from Mailbox settings without seeing provider or SMTP configuration.
 - In Resend, verify your sending subdomain and publish the exact DNS records shown in its dashboard before sending. Use a valid sender on that subdomain and follow recipient-consent, unsubscribe, and provider policies.
 - Do not use original SendStack mailbox credentials in this project.

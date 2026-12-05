@@ -1,9 +1,10 @@
 import type { Database } from "../db/index.js";
-import { toPublicAccount } from "../mail/configuration.js";
+import { isIncomingMailConfigured, toPublicAccount } from "../mail/configuration.js";
 import { MailboxError } from "../mail/errors.js";
 import { verifyImap } from "../mail/imap.js";
 import type { ConnectionState, MailStatus } from "../mail/public.js";
 import { toPublicSubmission } from "../mail/public.js";
+import { isResendInboundConfigured, verifyResendReceiving } from "../mail/resend-receiving.js";
 import { verifySmtp } from "../mail/smtp.js";
 import { insertConnectionCheck, latestConnectionCheck, latestSubmission } from "./mail-records.js";
 import { loadActiveMailConfig } from "./mail-provider.js";
@@ -37,20 +38,21 @@ export async function getMailboxStatus(db: Database): Promise<MailStatus> {
   }
 
   const account = toPublicAccount(loaded.config);
+  const incomingConfigured = isIncomingMailConfigured(loaded.config);
   return {
     configured: true,
     provider,
     ...account,
-    incomingConfigured: loaded.config.imapConfigured,
+    incomingConfigured,
     outgoing: {
       status: (check?.smtpStatus as ConnectionState | undefined) ?? "unknown",
       error: check?.smtpError ?? null,
     },
     incoming: {
-      status: loaded.config.imapConfigured
+      status: incomingConfigured
         ? (check?.imapStatus as ConnectionState | undefined) ?? "unknown"
         : "not_configured",
-      error: loaded.config.imapConfigured ? check?.imapError ?? null : null,
+      error: incomingConfigured ? check?.imapError ?? null : null,
     },
     lastCheckedAt: check?.checkedAt.toISOString() ?? null,
     latestSubmission: latest,
@@ -71,10 +73,12 @@ export async function testMailboxConnection(db: Database, userId: string) {
   lastConnectionTestAt = now;
 
   const config = loaded.config;
-  const [smtpResult, imapResult] = await Promise.allSettled([
-    verifySmtp(config),
-    config.imapConfigured ? verifyImap(config) : Promise.resolve(),
-  ]);
+  const incomingProbe = isResendInboundConfigured(config)
+    ? verifyResendReceiving(config)
+    : config.imapConfigured
+      ? verifyImap(config)
+      : Promise.resolve();
+  const [smtpResult, incomingResult] = await Promise.allSettled([verifySmtp(config), incomingProbe]);
 
   const smtpError =
     smtpResult.status === "fulfilled"
@@ -82,18 +86,19 @@ export async function testMailboxConnection(db: Database, userId: string) {
       : smtpResult.reason instanceof MailboxError
         ? smtpResult.reason.message
         : "The outgoing mail server could not complete the request.";
-  const imapError = !config.imapConfigured
+  const incomingConfigured = isIncomingMailConfigured(config);
+  const imapError = !incomingConfigured
     ? null
-    : imapResult.status === "fulfilled"
+    : incomingResult.status === "fulfilled"
       ? null
-      : imapResult.reason instanceof MailboxError
-        ? imapResult.reason.message
+      : incomingResult.reason instanceof MailboxError
+        ? incomingResult.reason.message
         : "The incoming mail server could not complete the request.";
 
   await insertConnectionCheck(db, {
     userId,
     smtpStatus: smtpError ? "failed" : "connected",
-    imapStatus: !config.imapConfigured ? "not_configured" : imapError ? "failed" : "connected",
+    imapStatus: !incomingConfigured ? "not_configured" : imapError ? "failed" : "connected",
     smtpError,
     imapError,
   });
