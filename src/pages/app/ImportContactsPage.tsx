@@ -106,7 +106,10 @@ export function ImportContactsPage() {
                   onChange={(e) => void onFile(e.target.files?.[0] ?? null)}
                 />
                 {loading ? <p className="text-xs text-muted-foreground">Reading and validating CSV…</p> : null}
-                <p className="text-xs text-muted-foreground">Max 2 MB / 10,000 rows. Imports use unknown consent unless suppressed. Only an Email column is required.</p>
+                <p className="text-xs text-muted-foreground">
+                  Max 2 MB / 10,000 rows. Only an Email column is required; first name, last name, company, and phone are optional.
+                  From Excel, export as CSV UTF-8 — comma or semicolon delimiters are accepted. Imports use unknown consent unless suppressed.
+                </p>
                 <a className="inline-flex h-9 items-center rounded-md border px-3 text-sm font-medium hover:bg-accent" href="/assets/contact-import-template.csv" download>
                   Download CSV template
                 </a>
