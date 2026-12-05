@@ -597,26 +597,34 @@ async function unsubscribeContactChunk(
   contactIds: string[],
   actorUserId?: string,
 ) {
-  if (contactIds.length === 0) return 0;
+  if (contactIds.length === 0) return { updated: 0, skipped: 0 };
   const rows = await db
     .select({
       id: contacts.id,
       userId: contacts.userId,
       email: contacts.email,
+      subscriptionStatus: contacts.subscriptionStatus,
     })
     .from(contacts)
     .where(userId ? and(eq(contacts.userId, userId), inArray(contacts.id, contactIds)) : inArray(contacts.id, contactIds));
 
-  if (rows.length === 0) return 0;
+  if (rows.length === 0) return { updated: 0, skipped: 0 };
+
+  const toUpdate = rows.filter((row) => row.subscriptionStatus !== "unsubscribed");
+  const skipped = rows.length - toUpdate.length;
+
+  if (toUpdate.length === 0) {
+    return { updated: 0, skipped };
+  }
 
   await db
     .update(contacts)
     .set({ subscriptionStatus: "unsubscribed", updatedAt: new Date() })
-    .where(inArray(contacts.id, rows.map((row) => row.id)));
+    .where(inArray(contacts.id, toUpdate.map((row) => row.id)));
 
   const consent = resolveSubscribedConsent({});
   await db.insert(contactConsentEvents).values(
-    rows.map((row) => ({
+    toUpdate.map((row) => ({
       id: crypto.randomUUID(),
       userId: row.userId,
       contactId: row.id,
@@ -627,7 +635,7 @@ async function unsubscribeContactChunk(
     })),
   );
 
-  for (const row of rows) {
+  for (const row of toUpdate) {
     await db
       .insert(emailSuppressions)
       .values({
@@ -645,12 +653,12 @@ async function unsubscribeContactChunk(
   await recordAuditEvent(db, {
     action: AUDIT_ACTIONS.contactUpdated,
     category: "CONTACT",
-    actorUserId: actorUserId ?? rows[0]?.userId,
+    actorUserId: actorUserId ?? toUpdate[0]?.userId,
     resourceType: "contact_bulk_unsubscribe",
-    metadata: { updated: rows.length },
+    metadata: { updated: toUpdate.length, skipped },
   });
 
-  return rows.length;
+  return { updated: toUpdate.length, skipped };
 }
 
 export async function bulkUnsubscribeByFilter(
@@ -661,11 +669,14 @@ export async function bulkUnsubscribeByFilter(
 ) {
   let matched = 0;
   let updated = 0;
+  let skipped = 0;
   for await (const chunk of iterateMatchingContactIdChunks(db, userId, filters)) {
     matched = chunk.total;
-    updated += await unsubscribeContactChunk(db, userId, chunk.ids, actorUserId);
+    const result = await unsubscribeContactChunk(db, userId, chunk.ids, actorUserId);
+    updated += result.updated;
+    skipped += result.skipped;
   }
-  return { matched, updated, skipped: 0 };
+  return { matched, updated, skipped };
 }
 
 export async function subscribeContact(

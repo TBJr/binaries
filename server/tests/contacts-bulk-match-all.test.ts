@@ -348,11 +348,46 @@ describe("bulk matchAll services", () => {
     const unsubscribed = await bulkUnsubscribeByFilter(db as never, "user-1", {}, "actor-1");
     expect(unsubscribed.matched).toBe(220);
     expect(unsubscribed.updated).toBe(220);
+    expect(unsubscribed.skipped).toBe(0);
 
     const deleted = await bulkDeleteByFilter(db as never, "user-1", {}, "actor-1");
     expect(deleted.matched).toBe(220);
     expect(deleted.deleted).toBe(220);
     expect(byId.size).toBe(0);
+  });
+
+  it("skips already-unsubscribed contacts without duplicate consent withdrawals", async () => {
+    const fixtures = makeContacts(5);
+    fixtures[0]!.subscriptionStatus = "unsubscribed";
+    fixtures[1]!.subscriptionStatus = "unsubscribed";
+    fixtures[2]!.subscriptionStatus = "subscribed";
+    const { db, byId } = mockBulkDb({ contacts: fixtures });
+
+    const consentInserts: unknown[] = [];
+    const originalInsert = db.insert;
+    db.insert = vi.fn((table?: unknown) => {
+      const chain = originalInsert(table);
+      const originalValues = chain.values as (values: unknown) => unknown;
+      chain.values = vi.fn((values: unknown) => {
+        const rows = Array.isArray(values) ? values : [values];
+        if (rows.some((row) => row && typeof row === "object" && "eventType" in row)) {
+          consentInserts.push(...rows);
+        }
+        return originalValues(values);
+      });
+      return chain;
+    });
+
+    const result = await bulkUnsubscribeByFilter(db as never, "user-1", {}, "actor-1");
+
+    expect(result).toEqual({ matched: 5, updated: 3, skipped: 2 });
+    expect([...byId.values()].filter((row) => row.subscriptionStatus === "unsubscribed")).toHaveLength(5);
+    expect(consentInserts).toHaveLength(3);
+    expect(
+      consentInserts.every(
+        (row) => row && typeof row === "object" && (row as { eventType: string }).eventType === "consent_withdrawn",
+      ),
+    ).toBe(true);
   });
 
   it("adds matching contacts to a list idempotently with onConflictDoNothing", async () => {
