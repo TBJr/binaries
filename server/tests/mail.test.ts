@@ -69,7 +69,7 @@ describe("mailbox configuration", () => {
     const loaded = loadMailConfig(
       {
         RESEND_API_KEY: "re_test_key",
-        RESEND_FROM_EMAIL: "support@mail.example.com",
+        RESEND_FROM_EMAIL: "sales@mail.example.com",
         RESEND_INBOUND_EMAIL: "sales@mail.binaries.nl",
       },
       "resend",

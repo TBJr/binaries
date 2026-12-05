@@ -35,9 +35,9 @@ Never prefix secrets with `VITE_`.
 | `SMTP_PASS` | Auth SMTP password | Required if smtp | Vercel API, Railway | **Yes** | |
 | `SMTP_FROM` | Auth email From address | Required if smtp | Vercel API, Railway | No | Valid address when using a non-Resend SMTP server. |
 | `RESEND_API_KEY` | Resend API credential | Required if `AUTH_EMAIL_DELIVERY=resend` or mailbox sending is used | Vercel API, Railway | **Yes** | Resend delivery uses its HTTPS API; keep server-side only and never use a `VITE_` variable. |
-| `RESEND_FROM_EMAIL` | Verified outbound / transactional sender | Required if Resend is used | Vercel API, Railway | No | Auth, Settings tests, and composer default From. Prefer a verified sending subdomain (SPF/DKIM). Keep this as the transactional sender (e.g. `support@…`) when campaigns use a separate address. |
+| `RESEND_FROM_EMAIL` | Verified outbound / default From | Required if Resend is used | Vercel API, Railway | No | Auth, Settings tests, and composer default From. Production canonical address: `sales@mail.binaries.nl` on the verified `mail.binaries.nl` subdomain (SPF/DKIM). |
 | `RESEND_INBOUND_EMAIL` | Resend receiving Inbox address | Optional | **Vercel API** | No | Exact address for Resend `GET /emails/receiving?to=` (case-sensitive). Production sales inbox: `sales@mail.binaries.nl`. Requires `RESEND_API_KEY` with **receiving** permission (send-only keys cannot list inbound mail). Other Resend inboxes (e.g. `security@…`) are not shown. |
-| `CAMPAIGN_FROM_EMAIL` | Campaign delivery From | Optional | **Railway worker** | No | When set (e.g. `sales@mail.binaries.nl`), live campaign sends use this From. Does not change auth or Settings test From. |
+| `CAMPAIGN_FROM_EMAIL` | Campaign delivery From | Optional | **Railway worker** | No | When set, live campaign sends use this From. Production: `sales@mail.binaries.nl` (same as `RESEND_FROM_EMAIL` / inbound). |
 | `CAMPAIGN_REPLY_TO_EMAIL` | Campaign delivery Reply-To | Optional | **Railway worker** | No | When set, used as Reply-To on campaign messages. If unset, Reply-To mirrors the resolved campaign From. |
 | `DATABASE_URL` | PostgreSQL for Drizzle/Better Auth | **Required** | Shared (Vercel + Railway) | **Yes** | Neon pooled URL with `sslmode=require` for the running app. See `docs/DATABASE-CONNECTIVITY.md`. |
 | `DATABASE_POOL_MAX` | postgres.js pool size | Optional | Railway / local long-running | No | Default `10`. Ignored on Vercel, which keeps a single connection. Cap `20`. |
@@ -70,7 +70,7 @@ Never prefix secrets with `VITE_`.
 
 ### Resend sending domain
 
-Verify a dedicated sending subdomain in Resend, publish the SPF/DKIM records Resend provides, and configure `RESEND_FROM_EMAIL` with an address on that verified subdomain. For campaign From/Reply-To (`CAMPAIGN_FROM_EMAIL` / `CAMPAIGN_REPLY_TO_EMAIL`), use an address on the same verified domain (for example `sales@mail.binaries.nl`) and ensure Resend accepts that address; create the matching Resend inbox if replies should land there. Use the records and status shown by Resend rather than copying DNS values from another account. A separate subdomain can isolate legitimate sending reputation; it must not be used to evade spam, abuse, or provider enforcement. Continue to send only appropriate mail to recipients with valid consent.
+Verify a dedicated sending subdomain in Resend (`mail.binaries.nl`), publish the SPF/DKIM records Resend provides, and configure `RESEND_FROM_EMAIL=sales@mail.binaries.nl`. Use the same address for `RESEND_INBOUND_EMAIL` and, on the Railway worker, `CAMPAIGN_FROM_EMAIL` / `CAMPAIGN_REPLY_TO_EMAIL` so campaign replies land in the sales Resend inbox. Use the records and status shown by Resend rather than copying DNS values from another account. A separate subdomain can isolate legitimate sending reputation; it must not be used to evade spam, abuse, or provider enforcement. Continue to send only appropriate mail to recipients with valid consent.
 
 ### Daily send cap
 
@@ -113,7 +113,7 @@ Same as worker for queue/Redis (`loadWorkerEnv()`). Does not send mail itself. M
 ### Live campaign verification checklist
 
 1. Resend: sending domain verified; `sales@mail.binaries.nl` (or chosen campaign address) accepted; inbox exists for replies.
-2. Railway worker: `QUEUE_SIMULATION_ONLY=false`, `QUEUE_DAILY_SEND_CAP=2000`, `CAMPAIGN_FROM_EMAIL`, `CAMPAIGN_REPLY_TO_EMAIL`, `RESEND_API_KEY` (and worker `RESEND_FROM_EMAIL` for mail config load). Keep Vercel `RESEND_FROM_EMAIL` as the transactional/auth sender.
+2. Railway worker: `QUEUE_SIMULATION_ONLY=false`, `QUEUE_DAILY_SEND_CAP=2000`, `CAMPAIGN_FROM_EMAIL=sales@mail.binaries.nl`, `CAMPAIGN_REPLY_TO_EMAIL=sales@mail.binaries.nl`, `RESEND_API_KEY`, and worker `RESEND_FROM_EMAIL=sales@mail.binaries.nl` (same canonical address as Vercel).
 3. Railway dispatcher: queue enabled; same Redis/namespace; no mail credentials required.
 4. Controlled live campaign: confirm delivered / skipped / failed / retried / `daily_cap_exceeded` in queue UI; consent, suppression, and idempotency still apply.
 5. Reply probe: one recipient replies → message arrives in the Resend campaign inbox.
