@@ -1,9 +1,53 @@
 const startedAt = Date.now();
+const instanceId = crypto.randomUUID().slice(0, 8);
+let coldStartBannerLogged = false;
+let requestCount = 0;
 
 const URL_IN_TEXT = /(?:postgres(?:ql)?:\/\/|rediss?:\/\/)\S+/gi;
 
+/** Once per serverless isolate: marks cold-start init so it is not confused with request work. */
+export function logColdStartBanner() {
+  if (coldStartBannerLogged) return;
+  coldStartBannerLogged = true;
+  const deploy =
+    process.env.VERCEL_GIT_COMMIT_SHA?.slice(0, 12) ??
+    process.env.VERCEL_DEPLOYMENT_ID?.slice(0, 12) ??
+    "local";
+  const region = process.env.VERCEL_REGION ?? "local";
+  console.info(
+    `[cold-start] instance=${instanceId} pid=${process.pid} region=${region} deploy=${deploy}`,
+  );
+}
+
 export function logStartup(stage: string) {
-  console.info(`[startup] ${stage} +${Date.now() - startedAt}ms`);
+  logColdStartBanner();
+  console.info(`[startup] ${stage} +${Date.now() - startedAt}ms instance=${instanceId}`);
+}
+
+/** True for the first request handled after this isolate booted. */
+export function consumeColdStartRequestFlag() {
+  requestCount += 1;
+  return requestCount === 1;
+}
+
+export function getStartupInstanceId() {
+  return instanceId;
+}
+
+export function logApiRequest(input: {
+  method: string;
+  path: string;
+  status: number;
+  durationMs: number;
+  requestId: string;
+  vercelId: string | null;
+  coldStart: boolean;
+}) {
+  const vercel = input.vercelId ? ` vercel=${input.vercelId}` : "";
+  console.info(
+    `[request] ${input.method} ${input.path} status=${input.status} durationMs=${input.durationMs}` +
+      ` requestId=${input.requestId} coldStart=${input.coldStart} instance=${instanceId}${vercel}`,
+  );
 }
 
 /** Log text safe for logs: no database URLs, Redis URLs, or credential-shaped text. */

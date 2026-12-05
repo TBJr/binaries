@@ -77,7 +77,17 @@ describe("vercel fetch handler", () => {
     expect(appSource).toContain("registerMailRoutes");
     expect(appSource).toContain('app.all("/api/auth/*"');
     expect(appSource).toContain("seedAccess: false");
+    expect(appSource).toContain("sendStackHonoApp");
+    expect(appSource).toContain("logApiRequest");
     expect(appSource).not.toContain("email-processing.worker");
     expect(appSource).not.toContain("campaign-dispatcher");
+
+    const startupMark = readFileSync(path.join(root, "server/lib/startup-mark.ts"), "utf8");
+    expect(startupMark).toContain("logColdStartBanner");
+    expect(startupMark).toContain('logStartup("API module loaded")');
+
+    const healthSource = readFileSync(path.join(root, "server/routes/health.ts"), "utf8");
+    expect(healthSource).not.toContain("logStartup");
   });
 });
+
