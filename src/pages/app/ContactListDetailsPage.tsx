@@ -94,7 +94,7 @@ export function ContactListDetailsPage() {
     setAddBusy(true);
     setAddError(null);
     try {
-      await addContactsToList(listId, Array.from(pickerSelected));
+      await addContactsToList(listId, { contactIds: Array.from(pickerSelected) });
       setAddOpen(false);
       setPickerSelected(new Set());
       setLoading(true);

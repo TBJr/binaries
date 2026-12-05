@@ -3,6 +3,8 @@ import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import type { Database } from "../db/index.js";
 import { contactListMembers, contactLists, contacts } from "../db/schema.js";
 import { AUDIT_ACTIONS } from "../lib/audit-taxonomy.js";
+import type { ContactListFilters } from "./contacts.js";
+import { iterateMatchingContactIdChunks } from "./contacts.js";
 import { recordAuditEvent } from "./audit-log.js";
 
 export function serializeContactList(
@@ -210,7 +212,11 @@ export async function addContactsToList(
   const owned = await db
     .select({ id: contacts.id })
     .from(contacts)
-    .where(and(eq(contacts.userId, userId), inArray(contacts.id, contactIds)));
+    .where(and(eq(contacts.userId, list.userId), inArray(contacts.id, contactIds)));
+
+  if (owned.length === 0) {
+    return { matched: 0, added: 0, skipped: 0, requested: contactIds.length };
+  }
 
   const existingMembers = await db
     .select({ contactId: contactListMembers.contactId })
@@ -222,19 +228,51 @@ export async function addContactsToList(
       ),
     );
   const existingSet = new Set(existingMembers.map((row) => row.contactId));
+  const toInsert = owned.filter((contact) => !existingSet.has(contact.id));
 
-  let added = 0;
-  for (const contact of owned) {
-    if (existingSet.has(contact.id)) continue;
-    await db.insert(contactListMembers).values({
-      id: crypto.randomUUID(),
-      listId,
-      contactId: contact.id,
-    });
-    added += 1;
+  if (toInsert.length > 0) {
+    await db
+      .insert(contactListMembers)
+      .values(
+        toInsert.map((contact) => ({
+          id: crypto.randomUUID(),
+          listId,
+          contactId: contact.id,
+        })),
+      )
+      .onConflictDoNothing({ target: [contactListMembers.listId, contactListMembers.contactId] });
   }
 
-  return { added, skipped: owned.length - added, requested: contactIds.length };
+  return {
+    matched: owned.length,
+    added: toInsert.length,
+    skipped: owned.length - toInsert.length,
+    requested: contactIds.length,
+  };
+}
+
+export async function addContactsToListByFilter(
+  db: Database,
+  userId: string,
+  listId: string,
+  filters: ContactListFilters,
+) {
+  const list = await getContactListById(db, userId, listId);
+  if (!list) return null;
+
+  let matched = 0;
+  let added = 0;
+  let skipped = 0;
+
+  for await (const chunk of iterateMatchingContactIdChunks(db, list.userId, filters)) {
+    matched = chunk.total;
+    const result = await addContactsToList(db, userId, listId, chunk.ids);
+    if (!result) return null;
+    added += result.added;
+    skipped += result.skipped;
+  }
+
+  return { matched, added, skipped, requested: matched };
 }
 
 export async function removeContactFromList(

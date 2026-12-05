@@ -6,8 +6,12 @@ import { validationError } from "../lib/http-errors.js";
 import { canViewAllRecipients, isSuperAdminRole, resolveRecipientOwnerId } from "../lib/org-workspace.js";
 import { getSessionUser } from "../lib/session.js";
 import {
+  BulkMatchAllTooLargeError,
+  bulkDeleteByFilter,
   bulkDeleteContacts,
+  bulkSubscribeByFilter,
   bulkSubscribeContacts,
+  bulkUnsubscribeByFilter,
   bulkUnsubscribeContacts,
   createContact,
   deleteContact,
@@ -25,6 +29,7 @@ import {
   CONTACT_LIMITS,
   contactIdParamSchema,
   createContactSchema,
+  isBulkMatchAll,
   listContactIdsQuerySchema,
   listContactsQuerySchema,
   updateContactSchema,
@@ -110,54 +115,90 @@ export function registerContactRoutes(app: Hono) {
     const user = await getSessionUser(c.req.raw.headers);
     if (!user) return c.json({ error: "Unauthorized" }, 401);
     const ownerId = resolveRecipientOwnerId(user);
+    const viewOwnerId = isSuperAdminRole(user.role) ? null : ownerId;
 
     const body = await c.req.json().catch(() => null);
     const parsed = bulkContactActionSchema.safeParse(body);
     if (!parsed.success) return c.json(validationError(parsed.error), 400);
 
-    const result = await bulkUnsubscribeContacts(
-      db,
-      isSuperAdminRole(user.role) ? null : ownerId,
-      parsed.data.contactIds,
-      user.id,
-    );
-    return c.json(result);
+    try {
+      if (isBulkMatchAll(parsed.data)) {
+        const result = await bulkUnsubscribeByFilter(
+          db,
+          parsed.data.scope === "all" && isSuperAdminRole(user.role) ? null : viewOwnerId,
+          parsed.data,
+          user.id,
+        );
+        return c.json(result);
+      }
+      const result = await bulkUnsubscribeContacts(db, viewOwnerId, parsed.data.contactIds, user.id);
+      return c.json(result);
+    } catch (error) {
+      if (error instanceof BulkMatchAllTooLargeError) {
+        return c.json({ error: error.message, matched: error.matched, max: error.max }, 400);
+      }
+      throw error;
+    }
   });
 
   app.post("/api/contacts/bulk/subscribe", async (c) => {
     const user = await getSessionUser(c.req.raw.headers);
     if (!user) return c.json({ error: "Unauthorized" }, 401);
     const ownerId = resolveRecipientOwnerId(user);
+    const viewOwnerId = isSuperAdminRole(user.role) ? null : ownerId;
 
     const body = await c.req.json().catch(() => null);
     const parsed = bulkContactActionSchema.safeParse(body);
     if (!parsed.success) return c.json(validationError(parsed.error), 400);
 
-    const result = await bulkSubscribeContacts(
-      db,
-      isSuperAdminRole(user.role) ? null : ownerId,
-      parsed.data.contactIds,
-      user.id,
-    );
-    return c.json(result);
+    try {
+      if (isBulkMatchAll(parsed.data)) {
+        const result = await bulkSubscribeByFilter(
+          db,
+          parsed.data.scope === "all" && isSuperAdminRole(user.role) ? null : viewOwnerId,
+          parsed.data,
+          user.id,
+        );
+        return c.json(result);
+      }
+      const result = await bulkSubscribeContacts(db, viewOwnerId, parsed.data.contactIds, user.id);
+      return c.json(result);
+    } catch (error) {
+      if (error instanceof BulkMatchAllTooLargeError) {
+        return c.json({ error: error.message, matched: error.matched, max: error.max }, 400);
+      }
+      throw error;
+    }
   });
 
   app.post("/api/contacts/bulk/delete", async (c) => {
     const user = await getSessionUser(c.req.raw.headers);
     if (!user) return c.json({ error: "Unauthorized" }, 401);
     const ownerId = resolveRecipientOwnerId(user);
+    const viewOwnerId = isSuperAdminRole(user.role) ? null : ownerId;
 
     const body = await c.req.json().catch(() => null);
     const parsed = bulkContactActionSchema.safeParse(body);
     if (!parsed.success) return c.json(validationError(parsed.error), 400);
 
-    const result = await bulkDeleteContacts(
-      db,
-      isSuperAdminRole(user.role) ? null : ownerId,
-      parsed.data.contactIds,
-      user.id,
-    );
-    return c.json(result);
+    try {
+      if (isBulkMatchAll(parsed.data)) {
+        const result = await bulkDeleteByFilter(
+          db,
+          parsed.data.scope === "all" && isSuperAdminRole(user.role) ? null : viewOwnerId,
+          parsed.data,
+          user.id,
+        );
+        return c.json(result);
+      }
+      const result = await bulkDeleteContacts(db, viewOwnerId, parsed.data.contactIds, user.id);
+      return c.json(result);
+    } catch (error) {
+      if (error instanceof BulkMatchAllTooLargeError) {
+        return c.json({ error: error.message, matched: error.matched, max: error.max }, 400);
+      }
+      throw error;
+    }
   });
 
   app.get("/api/contacts/:id", async (c) => {

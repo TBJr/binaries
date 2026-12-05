@@ -154,47 +154,39 @@ export function subscribeContact(id: string) {
   });
 }
 
-export function bulkDeleteContacts(contactIds: string[]) {
-  return request<{ deleted: number }>("/api/contacts/bulk/delete", {
-    method: "POST",
-    body: JSON.stringify({ contactIds }),
-  });
-}
-
-export function bulkUnsubscribeContacts(contactIds: string[]) {
-  return request<{ updated: number }>("/api/contacts/bulk/unsubscribe", {
-    method: "POST",
-    body: JSON.stringify({ contactIds }),
-  });
-}
-
-export function bulkSubscribeContacts(contactIds: string[]) {
-  return request<{ updated: number; skipped: { id: string; reason: "suppressed" }[] }>(
-    "/api/contacts/bulk/subscribe",
-    {
-      method: "POST",
-      body: JSON.stringify({ contactIds }),
-    },
-  );
-}
-
-export function fetchContactIds(params: {
+export type BulkMatchFilters = {
+  matchAll: true;
   q?: string;
   status?: "subscribed" | "unsubscribed";
   listId?: string;
   scope?: "all";
-  limit?: number;
-}) {
-  const search = new URLSearchParams();
-  if (params.q) search.set("q", params.q);
-  if (params.status) search.set("status", params.status);
-  if (params.listId) search.set("listId", params.listId);
-  if (params.scope) search.set("scope", params.scope);
-  if (params.limit) search.set("limit", String(params.limit));
-  const query = search.toString();
-  return request<{ contactIds: string[]; total: number; truncated: boolean }>(
-    `/api/contacts/ids${query ? `?${query}` : ""}`,
-  );
+};
+
+export type BulkContactTarget = { contactIds: string[] } | BulkMatchFilters;
+
+export function bulkDeleteContacts(target: BulkContactTarget) {
+  return request<{ matched?: number; deleted: number; skipped?: number }>("/api/contacts/bulk/delete", {
+    method: "POST",
+    body: JSON.stringify(target),
+  });
+}
+
+export function bulkUnsubscribeContacts(target: BulkContactTarget) {
+  return request<{ matched?: number; updated: number; skipped?: number }>("/api/contacts/bulk/unsubscribe", {
+    method: "POST",
+    body: JSON.stringify(target),
+  });
+}
+
+export function bulkSubscribeContacts(target: BulkContactTarget) {
+  return request<{
+    matched?: number;
+    updated: number;
+    skipped: { id: string; reason: "suppressed" }[] | number;
+  }>("/api/contacts/bulk/subscribe", {
+    method: "POST",
+    body: JSON.stringify(target),
+  });
 }
 
 export function fetchContactLists() {
@@ -230,11 +222,14 @@ export function fetchListDetail(id: string, page = 1, limit = 25) {
   }>(`/api/contact-lists/${id}/contacts?page=${page}&limit=${limit}`);
 }
 
-export function addContactsToList(listId: string, contactIds: string[]) {
-  return request<{ added: number }>(`/api/contact-lists/${listId}/contacts`, {
-    method: "POST",
-    body: JSON.stringify({ contactIds }),
-  });
+export function addContactsToList(listId: string, target: BulkContactTarget) {
+  return request<{ matched?: number; added: number; skipped?: number; requested?: number }>(
+    `/api/contact-lists/${listId}/contacts`,
+    {
+      method: "POST",
+      body: JSON.stringify(target),
+    },
+  );
 }
 
 export function removeContactsFromList(listId: string, contactIds: string[]) {
