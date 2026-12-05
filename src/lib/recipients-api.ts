@@ -46,18 +46,43 @@ export class RecipientsApiError extends Error {
   }
 }
 
+function messageForFailedResponse(response: Response, payload: Record<string, unknown>): string {
+  if (typeof payload.error === "string") return payload.error;
+  if (response.status === 504 || response.status === 502 || response.status === 408) {
+    return "The request timed out or was interrupted. Please try again.";
+  }
+  return "Request failed";
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(path, {
-    credentials: "include",
-    headers: { "Content-Type": "application/json", ...(init?.headers ?? {}) },
-    ...init,
-  });
+  let response: Response;
+  try {
+    response = await fetch(path, {
+      credentials: "include",
+      headers: { "Content-Type": "application/json", ...(init?.headers ?? {}) },
+      ...init,
+    });
+  } catch {
+    throw new RecipientsApiError("Network error. Check your connection and try again.", 0);
+  }
   const payload = (await response.json().catch(() => ({}))) as Record<string, unknown>;
   if (!response.ok) {
-    const message = typeof payload.error === "string" ? payload.error : "Request failed";
-    throw new RecipientsApiError(message, response.status);
+    throw new RecipientsApiError(messageForFailedResponse(response, payload), response.status);
   }
   return payload as T;
+}
+
+const IMPORT_TIMEOUT_MESSAGE =
+  "Import timed out or was interrupted. Already-imported emails count as duplicates on retry — run import again to finish remaining rows.";
+
+function isTimeoutOrNetworkFailure(error: RecipientsApiError) {
+  return (
+    error.status === 0 ||
+    error.status === 408 ||
+    error.status === 502 ||
+    error.status === 504 ||
+    /timed out|interrupted|Network error/i.test(error.message)
+  );
 }
 
 export function fetchContactStats(scope?: "all") {
@@ -193,21 +218,28 @@ export function previewCsvImport(csvText: string) {
   });
 }
 
-export function importContacts(csvText: string, mapping: Record<string, string | undefined>) {
-  return request<{
-    result: {
-      totalRows: number;
-      validRows: number;
-      imported: number;
-      duplicates: number;
-      invalid: number;
-      suppressed: number;
-      errors: { row: number; message: string }[];
-    };
-  }>("/api/contacts/import", {
-    method: "POST",
-    body: JSON.stringify({ csvText, mapping }),
-  });
+export async function importContacts(csvText: string, mapping: Record<string, string | undefined>) {
+  try {
+    return await request<{
+      result: {
+        totalRows: number;
+        validRows: number;
+        imported: number;
+        duplicates: number;
+        invalid: number;
+        suppressed: number;
+        errors: { row: number; message: string }[];
+      };
+    }>("/api/contacts/import", {
+      method: "POST",
+      body: JSON.stringify({ csvText, mapping }),
+    });
+  } catch (error) {
+    if (error instanceof RecipientsApiError && isTimeoutOrNetworkFailure(error)) {
+      throw new RecipientsApiError(IMPORT_TIMEOUT_MESSAGE, error.status);
+    }
+    throw error;
+  }
 }
 
 export function fetchSuppressions(params: {

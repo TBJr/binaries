@@ -2,7 +2,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { permissionForRequest } from "../auth/permissions.js";
 import { CsvParseError } from "../lib/csv-parse.js";
-import { executeCsvImport, previewCsvImport } from "../services/contact-import.js";
+import {
+  executeCsvImport,
+  IMPORT_DB_CHUNK_SIZE,
+  previewCsvImport,
+} from "../services/contact-import.js";
 import { csvColumnMappingSchema } from "../validation/contact-import.js";
 
 const recordAuditEvent = vi.fn();
@@ -35,56 +39,81 @@ function collectStrings(value: unknown, out: string[] = [], seen = new Set<unkno
 }
 
 /**
- * Mock db for contact-import select/insert sequence.
- * Select #1 per candidate row: contacts existence. Select #2: suppressions.
+ * Mock db for batched contact-import selects/inserts.
+ * Selects resolve by table (contacts vs suppressions) and return matching emails from the where clause.
  */
 function mockImportDb(options?: {
   existingEmails?: string[];
   suppressedEmails?: string[];
   failOnSelect?: "existing" | "suppressed";
+  conflictEmails?: string[];
 }) {
   const existing = new Set((options?.existingEmails ?? []).map((e) => e.toLowerCase()));
   const suppressed = new Set((options?.suppressedEmails ?? []).map((e) => e.toLowerCase()));
+  const conflicts = new Set((options?.conflictEmails ?? []).map((e) => e.toLowerCase()));
   const inserts: Array<Record<string, unknown>> = [];
-  let lookup: "existing" | "suppressed" = "existing";
-  let lastEmail = "";
+  let selectCount = 0;
+  let insertCount = 0;
 
   const db = {
     select: vi.fn(() => {
+      selectCount += 1;
+      let lookup: "existing" | "suppressed" = "existing";
       const chain = {
         from: vi.fn((table: unknown) => {
           const blob = collectStrings(table).join(" ").toLowerCase();
           lookup = blob.includes("suppression") ? "suppressed" : "existing";
           return chain;
         }),
-        where: vi.fn((condition: unknown) => {
-          const email = collectStrings(condition).find((value) => value.includes("@"));
-          if (email) lastEmail = email.toLowerCase();
-          return chain;
-        }),
-        limit: vi.fn(async () => {
+        where: vi.fn(async (condition: unknown) => {
+          const whereEmails = collectStrings(condition)
+            .filter((value) => value.includes("@"))
+            .map((value) => value.toLowerCase());
+
           if (lookup === "existing") {
             if (options?.failOnSelect === "existing") {
               throw new Error("existing lookup failed");
             }
-            return existing.has(lastEmail) ? [{ id: "existing" }] : [];
+            return whereEmails.filter((email) => existing.has(email)).map((email) => ({ email }));
           }
           if (options?.failOnSelect === "suppressed") {
             throw new Error("suppression lookup failed");
           }
-          return suppressed.has(lastEmail) ? [{ id: "suppressed" }] : [];
+          return whereEmails.filter((email) => suppressed.has(email)).map((email) => ({ email }));
         }),
       };
       return chain;
     }),
-    insert: vi.fn(() => ({
-      values: vi.fn(async (values: Record<string, unknown>) => {
-        inserts.push(values);
-      }),
-    })),
+    insert: vi.fn(() => {
+      insertCount += 1;
+      let lastBatch: Record<string, unknown>[] = [];
+      const insertChain = {
+        values: vi.fn((values: Record<string, unknown> | Record<string, unknown>[]) => {
+          lastBatch = Array.isArray(values) ? values : [values];
+          inserts.push(...lastBatch);
+          return insertChain;
+        }),
+        onConflictDoNothing: vi.fn(() => insertChain),
+        returning: vi.fn(async () =>
+          lastBatch
+            .filter((row) => !conflicts.has(String(row.email ?? "").toLowerCase()))
+            .map((row) => {
+              const email = String(row.email ?? "").toLowerCase();
+              existing.add(email);
+              return { email };
+            }),
+        ),
+      };
+      return insertChain;
+    }),
   };
 
-  return { db, inserts };
+  return {
+    db,
+    inserts,
+    getSelectCount: () => selectCount,
+    getInsertCount: () => insertCount,
+  };
 }
 
 describe("contact CSV import", () => {
@@ -187,16 +216,32 @@ describe("contact CSV import", () => {
     });
   });
 
-  it("turns select failures into row errors instead of throwing", async () => {
+  it("counts insert conflicts as duplicates for safe retries", async () => {
+    const { db, inserts } = mockImportDb({
+      conflictEmails: ["race@example.com"],
+    });
+    const result = await executeCsvImport(
+      db as never,
+      "user-1",
+      "email\nrace@example.com\nnew@example.com\n",
+      { email: "email" },
+    );
+
+    expect(result.imported).toBe(1);
+    expect(result.duplicates).toBe(1);
+    expect(inserts).toHaveLength(2);
+  });
+
+  it("turns batched select failures into row errors instead of throwing", async () => {
     const { db } = mockImportDb({ failOnSelect: "existing" });
     const result = await executeCsvImport(
       db as never,
       "user-1",
-      "email\na@example.com\n",
+      "email\na@example.com\nb@example.com\n",
       { email: "email" },
     );
-    expect(result.invalid).toBe(1);
-    expect(result.errors[0]?.message).toMatch(/existing contact/i);
+    expect(result.invalid).toBe(2);
+    expect(result.errors.every((error) => /existing contact/i.test(error.message))).toBe(true);
   });
 
   it("returns import results when audit logging fails", async () => {
@@ -210,5 +255,24 @@ describe("contact CSV import", () => {
     );
     expect(result.imported).toBe(1);
     expect(inserts).toHaveLength(1);
+  });
+
+  it("batches DB work for large imports well below 3N round trips", async () => {
+    const rowCount = 2000;
+    const lines = ["email", ...Array.from({ length: rowCount }, (_, i) => `user${i}@example.com`)];
+    const { db, getSelectCount, getInsertCount } = mockImportDb();
+    const result = await executeCsvImport(db as never, "user-1", `${lines.join("\n")}\n`, {
+      email: "email",
+    });
+
+    expect(result.imported).toBe(rowCount);
+    const selectCount = getSelectCount();
+    const insertCount = getInsertCount();
+    const expectedChunks = Math.ceil(rowCount / IMPORT_DB_CHUNK_SIZE);
+    // 2 selects (contacts + suppressions) + 1 insert per chunk
+    expect(selectCount).toBe(expectedChunks * 2);
+    expect(insertCount).toBe(expectedChunks);
+    expect(selectCount + insertCount).toBeLessThan(rowCount);
+    expect(selectCount + insertCount).toBeLessThan(rowCount * 0.1);
   });
 });

@@ -1,4 +1,4 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 
 import type { Database } from "../db/index.js";
 import { contacts, emailSuppressions } from "../db/schema.js";
@@ -17,9 +17,30 @@ export type ColumnMapping = {
   phone?: string;
 };
 
+/** Max emails per batched existence/suppression/insert round trip. */
+export const IMPORT_DB_CHUNK_SIZE = 500;
+
+type CandidateRow = {
+  rowNumber: number;
+  email: string;
+  firstName: string;
+  lastName: string;
+  company: string;
+  phone: string;
+};
+
 function mappedColumn(value: string | undefined): string | undefined {
   const trimmed = value?.trim();
   return trimmed ? trimmed : undefined;
+}
+
+function chunkArray<T>(items: T[], size: number): T[][] {
+  if (items.length === 0) return [];
+  const chunks: T[][] = [];
+  for (let index = 0; index < items.length; index += size) {
+    chunks.push(items.slice(index, index + size));
+  }
+  return chunks;
 }
 
 export function previewCsvImport(csvText: string) {
@@ -62,6 +83,7 @@ export async function executeCsvImport(
   const phoneColumn = mappedColumn(mapping.phone);
 
   const seenInFile = new Set<string>();
+  const candidates: CandidateRow[] = [];
 
   for (let index = 0; index < parsed.rows.length; index += 1) {
     const row = parsed.rows[index];
@@ -87,78 +109,102 @@ export async function executeCsvImport(
     }
     seenInFile.add(email);
 
-    let existing: { id: string } | undefined;
+    candidates.push({
+      rowNumber,
+      email,
+      firstName: firstNameColumn
+        ? getCell(row, parsed.headers, firstNameColumn).slice(0, CONTACT_LIMITS.firstNameMax)
+        : "",
+      lastName: lastNameColumn
+        ? getCell(row, parsed.headers, lastNameColumn).slice(0, CONTACT_LIMITS.lastNameMax)
+        : "",
+      company: companyColumn
+        ? getCell(row, parsed.headers, companyColumn).slice(0, CONTACT_LIMITS.companyMax)
+        : "",
+      phone: phoneColumn
+        ? getCell(row, parsed.headers, phoneColumn).slice(0, CONTACT_LIMITS.phoneMax)
+        : "",
+    });
+  }
+
+  for (const chunk of chunkArray(candidates, IMPORT_DB_CHUNK_SIZE)) {
+    const emails = chunk.map((candidate) => candidate.email);
+
+    let existingEmails: Set<string>;
+    let suppressedEmails: Set<string>;
     try {
-      const [found] = await db
-        .select({ id: contacts.id })
-        .from(contacts)
-        .where(and(eq(contacts.userId, userId), eq(contacts.email, email)))
-        .limit(1);
-      existing = found;
+      const [existingRows, suppressedRows] = await Promise.all([
+        db
+          .select({ email: contacts.email })
+          .from(contacts)
+          .where(and(eq(contacts.userId, userId), inArray(contacts.email, emails))),
+        db
+          .select({ email: emailSuppressions.email })
+          .from(emailSuppressions)
+          .where(and(eq(emailSuppressions.userId, userId), inArray(emailSuppressions.email, emails))),
+      ]);
+      existingEmails = new Set(existingRows.map((row) => row.email));
+      suppressedEmails = new Set(suppressedRows.map((row) => row.email));
     } catch {
-      results.invalid += 1;
-      results.errors.push({ row: rowNumber, message: "Could not check for existing contact" });
+      for (const candidate of chunk) {
+        results.invalid += 1;
+        results.errors.push({
+          row: candidate.rowNumber,
+          message: "Could not check for existing contact",
+        });
+      }
       continue;
     }
 
-    if (existing) {
-      results.duplicates += 1;
-      continue;
+    const toInsert: CandidateRow[] = [];
+    for (const candidate of chunk) {
+      if (existingEmails.has(candidate.email)) {
+        results.duplicates += 1;
+        continue;
+      }
+      results.validRows += 1;
+      if (suppressedEmails.has(candidate.email)) {
+        results.suppressed += 1;
+      }
+      toInsert.push(candidate);
     }
 
-    results.validRows += 1;
-
-    let suppressed: { id: string } | undefined;
-    try {
-      const [found] = await db
-        .select({ id: emailSuppressions.id })
-        .from(emailSuppressions)
-        .where(and(eq(emailSuppressions.userId, userId), eq(emailSuppressions.email, email)))
-        .limit(1);
-      suppressed = found;
-    } catch {
-      results.invalid += 1;
-      results.errors.push({ row: rowNumber, message: "Could not check suppression list" });
-      continue;
-    }
-
-    const firstName = firstNameColumn
-      ? getCell(row, parsed.headers, firstNameColumn).slice(0, CONTACT_LIMITS.firstNameMax)
-      : "";
-    const lastName = lastNameColumn
-      ? getCell(row, parsed.headers, lastNameColumn).slice(0, CONTACT_LIMITS.lastNameMax)
-      : "";
-    const company = companyColumn
-      ? getCell(row, parsed.headers, companyColumn).slice(0, CONTACT_LIMITS.companyMax)
-      : "";
-    const phone = phoneColumn
-      ? getCell(row, parsed.headers, phoneColumn).slice(0, CONTACT_LIMITS.phoneMax)
-      : "";
-
-    const status = suppressed ? "unsubscribed" : "unknown";
-    if (suppressed) {
-      results.suppressed += 1;
-    }
+    if (toInsert.length === 0) continue;
 
     try {
-      await db.insert(contacts).values({
-        id: crypto.randomUUID(),
-        userId,
-        email,
-        firstName,
-        lastName,
-        company,
-        phone,
-        subscriptionStatus: status,
-      });
-      results.imported += 1;
+      const inserted = await db
+        .insert(contacts)
+        .values(
+          toInsert.map((candidate) => ({
+            id: crypto.randomUUID(),
+            userId,
+            email: candidate.email,
+            firstName: candidate.firstName,
+            lastName: candidate.lastName,
+            company: candidate.company,
+            phone: candidate.phone,
+            subscriptionStatus: suppressedEmails.has(candidate.email) ? "unsubscribed" : "unknown",
+          })),
+        )
+        .onConflictDoNothing({ target: [contacts.userId, contacts.email] })
+        .returning({ email: contacts.email });
+
+      const insertedEmails = new Set(inserted.map((row) => row.email));
+      results.imported += insertedEmails.size;
+      results.duplicates += toInsert.length - insertedEmails.size;
     } catch (error) {
       const pgCode = (error as { code?: string }).code;
       if (pgCode === "23505") {
-        results.duplicates += 1;
-      } else {
+        results.duplicates += toInsert.length;
+        continue;
+      }
+      for (const candidate of toInsert) {
         results.invalid += 1;
-        results.errors.push({ row: rowNumber, message: "Could not import row" });
+        results.validRows -= 1;
+        if (suppressedEmails.has(candidate.email)) {
+          results.suppressed -= 1;
+        }
+        results.errors.push({ row: candidate.rowNumber, message: "Could not import row" });
       }
     }
   }
