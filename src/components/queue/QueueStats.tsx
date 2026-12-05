@@ -1,11 +1,19 @@
 import { StatCard } from "@/components/shared/StatCard";
 import type { DailySendUsage, WorkerHealth } from "@/lib/queue-api";
 
+function healthLabel(status: WorkerHealth["status"]) {
+  if (status === "ready") return "Active";
+  if (status === "connecting") return "Connecting";
+  if (status === "degraded") return "Degraded";
+  return "Stopped";
+}
+
 type QueueStatsProps = {
   stats: Record<string, number>;
   simulationOnly?: boolean;
   dailySendUsage?: DailySendUsage | null;
   worker?: WorkerHealth;
+  dispatcher?: WorkerHealth;
 };
 
 export function QueueStats({
@@ -13,6 +21,7 @@ export function QueueStats({
   simulationOnly = true,
   dailySendUsage,
   worker,
+  dispatcher,
 }: QueueStatsProps) {
   const completed = simulationOnly
     ? (stats.simulation_completed ?? 0)
@@ -67,19 +76,22 @@ export function QueueStats({
       {worker ? (
         <StatCard
           label="Email worker"
-          value={
-            worker.status === "ready"
-              ? "Active"
-              : worker.status === "connecting"
-                ? "Connecting"
-                : worker.status === "degraded"
-                  ? "Degraded"
-                  : "Stopped"
-          }
+          value={healthLabel(worker.status)}
           hint={
             worker.lastSeenAt
               ? `Last seen ${new Date(worker.lastSeenAt).toLocaleString()}`
               : "No heartbeat yet"
+          }
+        />
+      ) : null}
+      {dispatcher ? (
+        <StatCard
+          label="Dispatcher"
+          value={healthLabel(dispatcher.status)}
+          hint={
+            dispatcher.lastSeenAt
+              ? `Last seen ${new Date(dispatcher.lastSeenAt).toLocaleString()}`
+              : "Publishes pending jobs into the email queue"
           }
         />
       ) : null}

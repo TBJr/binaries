@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { WORKER_HEARTBEAT_TTL_SECONDS } from "../queue/configuration.js";
 import {
   parseWorkerHeartbeatPayload,
+  touchDispatcherHeartbeat,
   touchWorkerHeartbeat,
   type WorkerHealthStatus,
 } from "../services/worker-heartbeat.js";
@@ -109,6 +110,28 @@ describe("touchWorkerHeartbeat", () => {
     const parsed = JSON.parse(call[1]) as { status: string; lastSeenAt: string };
     expect(parsed.status).toBe("ready");
     expect(Number.isNaN(Date.parse(parsed.lastSeenAt))).toBe(false);
+  });
+
+  it("writes dispatcher heartbeats under a distinct Redis key", async () => {
+    const set = vi.fn(async () => "OK");
+    await touchDispatcherHeartbeat(
+      {
+        QUEUE_ENABLED: true,
+        QUEUE_SIMULATION_ONLY: false,
+        QUEUE_DAILY_SEND_CAP: 2000,
+        QUEUE_NAMESPACE: "binaries",
+        QUEUE_WORKER_CONCURRENCY: 2,
+        QUEUE_MAX_JOBS_PER_SECOND: 5,
+        QUEUE_MAX_ATTEMPTS: 3,
+        QUEUE_JOB_RETENTION_DAYS: 7,
+        QUEUE_SIMULATION_DELAY_MS: 0,
+        REDIS_URL: "redis://127.0.0.1:6379",
+      },
+      { set } as never,
+      "ready",
+    );
+    const call = set.mock.calls[0] as unknown as [string, string, string, number];
+    expect(call[0]).toBe("binaries:worker:campaign-dispatcher:heartbeat");
   });
 
   it("surfaces Redis write failures to the caller without using the API connection", async () => {

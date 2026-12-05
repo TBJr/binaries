@@ -1,7 +1,7 @@
 import { and, eq, inArray, isNull } from "drizzle-orm";
 
 import type { Database } from "../db/index.js";
-import { deliveryJobs } from "../db/schema.js";
+import { campaigns, deliveryJobs } from "../db/schema.js";
 import { isQueueEnabled } from "../queue/connection.js";
 import { emailProcessingBullmqJobId } from "../queue/job-types.js";
 import { getEmailProcessingQueue } from "../queue/queues.js";
@@ -11,21 +11,25 @@ export async function publishPendingDeliveryJobs(
   db: Database,
   campaignId: string,
   limit = 500,
+  options?: { jobIds?: string[] },
 ) {
   if (!isQueueEnabled()) {
     throw new Error("QUEUE_DISABLED");
   }
 
+  const conditions = [
+    eq(deliveryJobs.campaignId, campaignId),
+    eq(deliveryJobs.status, "pending"),
+    isNull(deliveryJobs.bullmqJobId),
+  ];
+  if (options?.jobIds?.length) {
+    conditions.push(inArray(deliveryJobs.id, options.jobIds));
+  }
+
   const pending = await db
     .select()
     .from(deliveryJobs)
-    .where(
-      and(
-        eq(deliveryJobs.campaignId, campaignId),
-        eq(deliveryJobs.status, "pending"),
-        isNull(deliveryJobs.bullmqJobId),
-      ),
-    )
+    .where(and(...conditions))
     .limit(limit);
 
   if (pending.length === 0) {
@@ -81,20 +85,34 @@ export async function reconcileOrphanedPendingJobs(db: Database, limit = 200) {
 
   const campaignIds = [...new Set(rows.map((r) => r.campaignId))];
   let totalPublished = 0;
+  let skippedPaused = 0;
 
   for (const campaignId of campaignIds) {
+    const [campaign] = await db.select().from(campaigns).where(eq(campaigns.id, campaignId)).limit(1);
+    if (!campaign || campaign.queuePaused || campaign.status === "cancelled") {
+      skippedPaused += 1;
+      continue;
+    }
     const result = await publishPendingDeliveryJobs(db, campaignId, limit);
     totalPublished += result.published;
   }
 
-  if (totalPublished > 0) {
+  if (totalPublished > 0 || skippedPaused > 0) {
     await recordQueueEvent(db, {
       eventType: "reconciliation_run",
-      metadata: { published: totalPublished, campaigns: campaignIds.length },
+      metadata: {
+        published: totalPublished,
+        campaigns: campaignIds.length,
+        skippedPausedOrCancelled: skippedPaused,
+      },
     });
   }
 
-  return { published: totalPublished, campaigns: campaignIds.length };
+  return {
+    published: totalPublished,
+    campaigns: campaignIds.length,
+    skippedPausedOrCancelled: skippedPaused,
+  };
 }
 
 export async function cancelPendingJobsForCampaign(db: Database, campaignId: string) {

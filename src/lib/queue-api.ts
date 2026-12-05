@@ -15,6 +15,8 @@ export type DeliveryJob = {
   campaignId: string;
   campaignRecipientId: string;
   status: DeliveryJobStatus;
+  bullmqJobId?: string | null;
+  queueGeneration?: number;
   attemptCount: number;
   maxAttempts: number;
   scheduledAt: string | null;
@@ -25,7 +27,14 @@ export type DeliveryJob = {
   skipReason: string | null;
   providerMessageId?: string | null;
   updatedAt: string;
-  recipientEmail: string | null;
+  recipientEmail?: string | null;
+};
+
+export type QueueJobEvent = {
+  id: string;
+  eventType: string;
+  metadata: unknown;
+  createdAt: string;
 };
 
 export type DailySendUsage = {
@@ -46,6 +55,7 @@ export type QueueOverview = {
   dailySendCap?: number;
   dailySendUsage?: DailySendUsage | null;
   worker?: WorkerHealth;
+  dispatcher?: WorkerHealth;
 };
 
 export type CampaignQueueSummary = {
@@ -71,6 +81,7 @@ export type CampaignQueueSummary = {
   dailySendCap?: number;
   dailySendUsage?: DailySendUsage | null;
   worker?: WorkerHealth;
+  dispatcher?: WorkerHealth;
 };
 
 export class QueueApiError extends Error {
@@ -126,9 +137,42 @@ export function fetchQueueJobs(params: {
 }
 
 export function fetchQueueJob(id: string) {
-  return request<{ job: DeliveryJob; recipientEmail: string | null; events: unknown[] }>(
+  return request<{ job: DeliveryJob; recipientEmail: string | null; events: QueueJobEvent[] }>(
     `/api/queue/jobs/${id}`,
   );
+}
+
+export function deliveryJobStageMessage(
+  status: DeliveryJobStatus,
+  options?: { simulationOnly?: boolean },
+) {
+  const simulationOnly = options?.simulationOnly ?? false;
+  switch (status) {
+    case "pending":
+      return "Waiting to be published to the email queue (dispatcher / enqueue publish). Not submitted to Resend yet.";
+    case "queued":
+      return "In the email queue, waiting for an email worker. Not submitted to Resend yet.";
+    case "processing":
+      return simulationOnly
+        ? "Worker is simulating this job."
+        : "Worker is processing this job and contacting the mail provider (Resend).";
+    case "retry_wait":
+      return "Temporarily deferred (for example daily cap or retry backoff). Will resume without creating a duplicate Resend key.";
+    case "delivered":
+      return "Provider accepted the message. The Resend message id is stored below.";
+    case "send_failed":
+      return "Provider submission failed. See error details below.";
+    case "simulation_completed":
+      return "Simulation finished successfully (no live email was sent).";
+    case "simulation_failed":
+      return "Simulation failed. See error details below.";
+    case "skipped":
+      return "Job was skipped (ineligible recipient, paused hold, or similar).";
+    case "cancelled":
+      return "Job was cancelled with the campaign.";
+    default:
+      return "Processing details for this queue job.";
+  }
 }
 
 export function fetchCampaignQueueSummary(campaignId: string) {

@@ -1,4 +1,5 @@
 import {
+  dispatcherHeartbeatRedisKey,
   loadQueueEnv,
   WORKER_HEARTBEAT_TTL_SECONDS,
   workerHeartbeatRedisKey,
@@ -22,6 +23,8 @@ export type WorkerHeartbeatPayload = {
   lastSeenAt: string;
 };
 
+export type HeartbeatRole = "email-processing" | "campaign-dispatcher";
+
 const WORKER_HEALTH_STATUSES = new Set<WorkerHealthStatus>([
   "connecting",
   "ready",
@@ -31,6 +34,12 @@ const WORKER_HEALTH_STATUSES = new Set<WorkerHealthStatus>([
 
 function isWorkerHealthStatus(value: unknown): value is WorkerHealthStatus {
   return typeof value === "string" && WORKER_HEALTH_STATUSES.has(value as WorkerHealthStatus);
+}
+
+function heartbeatKey(namespace: string, role: HeartbeatRole) {
+  return role === "campaign-dispatcher"
+    ? dispatcherHeartbeatRedisKey(namespace)
+    : workerHeartbeatRedisKey(namespace);
 }
 
 export function parseWorkerHeartbeatPayload(
@@ -71,17 +80,18 @@ export function parseWorkerHeartbeatPayload(
 }
 
 /**
- * Writes the worker heartbeat. Prefer passing the worker Redis client so the
- * fail-fast API connection is never used for long-lived worker heartbeats.
+ * Writes a process heartbeat. Prefer passing the worker Redis client so the
+ * fail-fast API connection is never used for long-lived heartbeats.
  */
 export async function touchWorkerHeartbeat(
   env: QueueEnv = loadQueueEnv(),
   redis?: RedisClient,
   status: WorkerHealthStatus = "ready",
+  role: HeartbeatRole = "email-processing",
 ) {
   if (!isQueueEnabled()) return;
   const client = redis ?? getRedisConnection();
-  const key = workerHeartbeatRedisKey(env.QUEUE_NAMESPACE);
+  const key = heartbeatKey(env.QUEUE_NAMESPACE, role);
   const payload: WorkerHeartbeatPayload = {
     status,
     lastSeenAt: new Date().toISOString(),
@@ -89,13 +99,16 @@ export async function touchWorkerHeartbeat(
   await client.set(key, JSON.stringify(payload), "EX", WORKER_HEARTBEAT_TTL_SECONDS);
 }
 
-export async function readWorkerHeartbeat(env: QueueEnv = loadQueueEnv()): Promise<WorkerHealth> {
+export async function readHeartbeat(
+  env: QueueEnv = loadQueueEnv(),
+  role: HeartbeatRole = "email-processing",
+): Promise<WorkerHealth> {
   if (!isQueueEnabled()) {
     return { status: "stopped", lastSeenAt: null };
   }
   try {
     const redis = getRedisConnection();
-    const key = workerHeartbeatRedisKey(env.QUEUE_NAMESPACE);
+    const key = heartbeatKey(env.QUEUE_NAMESPACE, role);
     const raw = await redis.get(key);
     if (!raw) {
       return { status: "stopped", lastSeenAt: null };
@@ -104,4 +117,20 @@ export async function readWorkerHeartbeat(env: QueueEnv = loadQueueEnv()): Promi
   } catch {
     return { status: "stopped", lastSeenAt: null };
   }
+}
+
+export async function readWorkerHeartbeat(env: QueueEnv = loadQueueEnv()): Promise<WorkerHealth> {
+  return readHeartbeat(env, "email-processing");
+}
+
+export async function readDispatcherHeartbeat(env: QueueEnv = loadQueueEnv()): Promise<WorkerHealth> {
+  return readHeartbeat(env, "campaign-dispatcher");
+}
+
+export async function touchDispatcherHeartbeat(
+  env: QueueEnv = loadQueueEnv(),
+  redis?: RedisClient,
+  status: WorkerHealthStatus = "ready",
+) {
+  return touchWorkerHeartbeat(env, redis, status, "campaign-dispatcher");
 }
