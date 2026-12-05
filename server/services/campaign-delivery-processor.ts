@@ -8,6 +8,7 @@ import {
   campaignDeliveryIdempotencyKey,
   loadQueueEnv,
 } from "../queue/configuration.js";
+import { loadCampaignSenderEnv, resolveCampaignMailAddresses } from "./campaign-mail-addresses.js";
 import { loadActiveMailConfig } from "./mail-provider.js";
 import { recordQueueEvent } from "./queue-events.js";
 import { recheckRecipientEligibility } from "./simulation-processor.js";
@@ -92,12 +93,22 @@ export async function deliverCampaignJob(
   }
 
   try {
+    const campaignSender = loadCampaignSenderEnv();
+    const addresses = resolveCampaignMailAddresses({
+      campaignFromEnv: campaignSender.CAMPAIGN_FROM_EMAIL,
+      campaignReplyToEnv: campaignSender.CAMPAIGN_REPLY_TO_EMAIL,
+      campaignSenderEmail: campaign.senderEmail,
+      configFromEmail: loaded.config.fromEmail,
+      configReplyToEmail: loaded.config.email,
+    });
     const submitted = await submitSingleRecipientMessage(loaded.config, {
       to: eligibility.email,
       subject: campaign.subject,
       text: campaign.bodyText || campaign.subject,
       html: campaign.bodyHtml || `<p>${campaign.bodyText || campaign.subject}</p>`,
       idempotencyKey: campaignDeliveryIdempotencyKey(deliveryJobId),
+      from: addresses.fromEmail,
+      replyTo: addresses.replyToEmail,
     });
     return {
       outcome: "completed",

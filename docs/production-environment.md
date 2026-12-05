@@ -35,7 +35,9 @@ Never prefix secrets with `VITE_`.
 | `SMTP_PASS` | Auth SMTP password | Required if smtp | Vercel API, Railway | **Yes** | |
 | `SMTP_FROM` | Auth email From address | Required if smtp | Vercel API, Railway | No | Valid address when using a non-Resend SMTP server. |
 | `RESEND_API_KEY` | Resend API credential | Required if `AUTH_EMAIL_DELIVERY=resend` or mailbox sending is used | Vercel API, Railway | **Yes** | Resend delivery uses its HTTPS API; keep server-side only and never use a `VITE_` variable. |
-| `RESEND_FROM_EMAIL` | Verified outbound sender address | Required if Resend is used | Vercel API, Railway | No | Use an address on a domain verified in Resend, preferably a dedicated sending subdomain with SPF/DKIM configured. |
+| `RESEND_FROM_EMAIL` | Verified outbound / transactional sender | Required if Resend is used | Vercel API, Railway | No | Auth, Settings tests, and composer default From. Prefer a verified sending subdomain (SPF/DKIM). Keep this as the transactional sender (e.g. `support@…`) when campaigns use a separate address. |
+| `CAMPAIGN_FROM_EMAIL` | Campaign delivery From | Optional | **Railway worker** | No | When set (e.g. `sales@mail.binaries.nl`), live campaign sends use this From. Does not change auth or Settings test From. |
+| `CAMPAIGN_REPLY_TO_EMAIL` | Campaign delivery Reply-To | Optional | **Railway worker** | No | When set, used as Reply-To on campaign messages. If unset, Reply-To mirrors the resolved campaign From. |
 | `DATABASE_URL` | PostgreSQL for Drizzle/Better Auth | **Required** | Shared (Vercel + Railway) | **Yes** | Neon pooled URL with `sslmode=require` for the running app. See `docs/DATABASE-CONNECTIVITY.md`. |
 | `DATABASE_POOL_MAX` | postgres.js pool size | Optional | Railway / local long-running | No | Default `10`. Ignored on Vercel, which keeps a single connection. Cap `20`. |
 | `DATABASE_CONNECT_TIMEOUT_MS` | TCP connect timeout | Optional | Shared | No | Rounded up to seconds. Default `10000` long-running, `8000` on Vercel. |
@@ -52,7 +54,7 @@ Never prefix secrets with `VITE_`.
 | `SPACEMAIL_IMAP_HOST` | Incoming mailbox IMAP host | Required for Inbox/Sent | Vercel API | No | Must be `mail.spacemail.com`. Resend is outbound only and does not provide inbox/IMAP access; without these vars, Inbox/Sent stay unavailable and Sending history holds outbound records. |
 | `SPACEMAIL_IMAP_PORT` | IMAP port | Required for mailbox | Vercel API | No | `993` with `SPACEMAIL_IMAP_SECURE=true`. |
 | `SPACEMAIL_IMAP_SECURE` | IMAP TLS | Required for mailbox | Vercel API | No | |
-| `SPACEMAIL_EMAIL` | Incoming mailbox login / reply-to address | Required for mailbox | Vercel API | No | Outgoing From address is `RESEND_FROM_EMAIL`. |
+| `SPACEMAIL_EMAIL` | Incoming mailbox login / default Reply-To for non-campaign mail | Required for mailbox | Vercel API | No | Composer/Settings default Reply-To. Campaign Reply-To uses `CAMPAIGN_REPLY_TO_EMAIL` (or campaign From) when configured on the worker. |
 | `SPACEMAIL_PASSWORD` | Mailbox password | Required for mailbox | Vercel API | **Yes** | |
 | `SPACEMAIL_SENDER_NAME` | Display name for sends | Optional | Vercel API | No | |
 | `MAIL_TEST_RECIPIENTS` | Optional allowlist for single-recipient test sends | Optional | Vercel API | No | Comma-separated; legacy `SPACEMAIL_TEST_RECIPIENTS` and `SPACEMAIL_TEST_RECIPIENT` are supported. |
@@ -67,7 +69,11 @@ Never prefix secrets with `VITE_`.
 
 ### Resend sending domain
 
-Verify a dedicated sending subdomain in Resend, publish the SPF/DKIM records Resend provides, and configure `RESEND_FROM_EMAIL` with an address on that verified subdomain. Use the records and status shown by Resend rather than copying DNS values from another account. A separate subdomain can isolate legitimate sending reputation; it must not be used to evade spam, abuse, or provider enforcement. Continue to send only appropriate mail to recipients with valid consent.
+Verify a dedicated sending subdomain in Resend, publish the SPF/DKIM records Resend provides, and configure `RESEND_FROM_EMAIL` with an address on that verified subdomain. For campaign From/Reply-To (`CAMPAIGN_FROM_EMAIL` / `CAMPAIGN_REPLY_TO_EMAIL`), use an address on the same verified domain (for example `sales@mail.binaries.nl`) and ensure Resend accepts that address; create the matching Resend inbox if replies should land there. Use the records and status shown by Resend rather than copying DNS values from another account. A separate subdomain can isolate legitimate sending reputation; it must not be used to evade spam, abuse, or provider enforcement. Continue to send only appropriate mail to recipients with valid consent.
+
+### Daily send cap
+
+Live campaign delivery reserves one slot per accepted attempt via Redis `INCR` on `{QUEUE_NAMESPACE}:daily-sends:YYYY-MM-DD` (UTC day, TTL until UTC midnight). The counter is shared across all workers using the same `REDIS_URL` and namespace. Default `QUEUE_DAILY_SEND_CAP=2000`. When the cap is reached, jobs are skipped with `daily_cap_exceeded` (not retried as sends). Failed provider calls release the reserved slot.
 
 ## Service matrix (minimum sets)
 
@@ -94,14 +100,23 @@ BullMQ **workers do not run inside Vercel Functions**; enqueue/API operations us
 - `DATABASE_URL`, `BETTER_AUTH_SECRET`
 - `AUTH_EMAIL_DELIVERY` and its selected provider variables (for live send)
 - `QUEUE_ENABLED=true`, `REDIS_URL`, `QUEUE_NAMESPACE`
-- For **live** delivery: `QUEUE_SIMULATION_ONLY=false`, `QUEUE_DAILY_SEND_CAP=2000`, `QUEUE_MAX_JOBS_PER_SECOND=2`, plus `RESEND_API_KEY` + `RESEND_FROM_EMAIL` (or SMTP_*)
-- For **simulation**: `QUEUE_SIMULATION_ONLY=true` (no outbound mail required on the worker)
+- For **live** delivery: `QUEUE_SIMULATION_ONLY=false`, `QUEUE_DAILY_SEND_CAP=2000`, `QUEUE_MAX_JOBS_PER_SECOND=2`, plus `RESEND_API_KEY` + `RESEND_FROM_EMAIL` (or SMTP_*), and optionally `CAMPAIGN_FROM_EMAIL` / `CAMPAIGN_REPLY_TO_EMAIL` (e.g. both `sales@mail.binaries.nl`)
+- For **simulation**: `QUEUE_SIMULATION_ONLY=true` (default for environments that have not explicitly enabled live sending; no outbound mail required on the worker)
 
 Does **not** need `VITE_*`, `BETTER_AUTH_URL`, or `FRONTEND_URL`. `SPACEMAIL_*` only if IMAP sent-copy is required (not used for campaign bulk).
 
 ### Railway — campaign dispatcher
 
-Same as worker for queue/Redis (`loadWorkerEnv()`). Does not send mail itself.
+Same as worker for queue/Redis (`loadWorkerEnv()`). Does not send mail itself. Must share `REDIS_URL` and `QUEUE_NAMESPACE` with the worker and Vercel API. Set `QUEUE_SIMULATION_ONLY` consistently with the worker so enqueue UI labels match delivery mode.
+
+### Live campaign verification checklist
+
+1. Resend: sending domain verified; `sales@mail.binaries.nl` (or chosen campaign address) accepted; inbox exists for replies.
+2. Railway worker: `QUEUE_SIMULATION_ONLY=false`, `QUEUE_DAILY_SEND_CAP=2000`, `CAMPAIGN_FROM_EMAIL`, `CAMPAIGN_REPLY_TO_EMAIL`, `RESEND_API_KEY` (and worker `RESEND_FROM_EMAIL` for mail config load). Keep Vercel `RESEND_FROM_EMAIL` as the transactional/auth sender.
+3. Railway dispatcher: queue enabled; same Redis/namespace; no mail credentials required.
+4. Controlled live campaign: confirm delivered / skipped / failed / retried / `daily_cap_exceeded` in queue UI; consent, suppression, and idempotency still apply.
+5. Reply probe: one recipient replies → message arrives in the Resend campaign inbox.
+6. Evidence (sanitized): deployment revision, env **key names** only, campaign ID, sample Resend message IDs — never API keys.
 
 ## Deployment compatibility notes
 

@@ -535,7 +535,7 @@ export function SettingsPage() {
         <PageHeader
           title="Mailbox"
           description={pageDescription}
-          notice="Campaign queues stay simulation-only. This page does not send campaigns."
+          notice="This page does not send campaigns. Campaign delivery follows queue mode (simulation or live) on the worker."
         />
         <SettingsSectionNav />
 

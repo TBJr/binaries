@@ -41,7 +41,7 @@ function ComposePageContent({ draftId }: { draftId?: string }) {
           density="compact"
           title="Compose email"
           description="Create, edit, and save email drafts."
-          notice="Drafts are saved to your account. Campaign queues stay simulation-only. Individual test delivery is limited to Settings."
+          notice="Drafts are saved to your account. Campaign delivery follows queue mode (simulation or live). Individual test delivery is limited to Settings."
         />
 
         {loading ? (

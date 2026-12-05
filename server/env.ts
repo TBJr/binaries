@@ -40,6 +40,10 @@ const baseEnvSchema = z.object({
   SMTP_FROM: z.string().email().optional(),
   RESEND_API_KEY: z.string().optional(),
   RESEND_FROM_EMAIL: z.preprocess(emptyToUndefined, z.string().email().optional()),
+  /** Campaign delivery From only (Railway worker). Does not change auth/transactional From. */
+  CAMPAIGN_FROM_EMAIL: z.preprocess(emptyToUndefined, z.string().email().optional()),
+  /** Campaign delivery Reply-To only. Defaults to CAMPAIGN_FROM_EMAIL when unset at send time. */
+  CAMPAIGN_REPLY_TO_EMAIL: z.preprocess(emptyToUndefined, z.string().email().optional()),
 });
 
 const envSchema = baseEnvSchema.extend({

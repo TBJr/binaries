@@ -111,6 +111,7 @@ Key groups:
 | Auth | `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`, `FRONTEND_URL`, `AUTH_EMAIL_DELIVERY`, `RESEND_*` |
 | Database | `DATABASE_URL` |
 | Queue | `QUEUE_ENABLED`, `QUEUE_SIMULATION_ONLY`, `QUEUE_DAILY_SEND_CAP`, `REDIS_URL`, `QUEUE_NAMESPACE` |
+| Campaign sender (worker) | Optional `CAMPAIGN_FROM_EMAIL`, `CAMPAIGN_REPLY_TO_EMAIL` (live campaign From/Reply-To; does not change auth From) |
 | Mailbox | `RESEND_*`, optional `SMTP_*` provider, optional `SPACEMAIL_IMAP_*` mailbox, optional `MAIL_TEST_RECIPIENTS` |
 
 `BETTER_AUTH_URL` and `FRONTEND_URL` must match the origin users visit. Trusted origins include apex/www pairs for public domains.
@@ -133,7 +134,7 @@ Optional until you enable queues:
 
 1. Create a **new** Redis instance (e.g. Upstash TCP URL `rediss://…`).
 2. Set `REDIS_URL` and `QUEUE_ENABLED=true` on workers/dispatcher hosts.
-3. Keep `QUEUE_SIMULATION_ONLY=true` for dry runs. For live delivery set `false`, put `RESEND_*` (or SMTP) on the Railway worker, and set `QUEUE_DAILY_SEND_CAP` (default 2000).
+3. Keep `QUEUE_SIMULATION_ONLY=true` for dry runs. For live delivery set `false`, put `RESEND_*` (or SMTP) on the Railway worker, set `QUEUE_DAILY_SEND_CAP` (default 2000), and set `CAMPAIGN_FROM_EMAIL` / `CAMPAIGN_REPLY_TO_EMAIL` when campaigns should send as a dedicated address (e.g. `sales@mail.binaries.nl`).
 
 Queue names default to `{QUEUE_NAMESPACE}-campaign-dispatch` and `{QUEUE_NAMESPACE}-email-processing` (default namespace: `kivorenta`).
 
@@ -167,7 +168,7 @@ After deploy, `GET /api/health` should return a JSON service response, not HTML.
 
 ## Known limitations
 
-- Campaign delivery is simulation-only while `QUEUE_SIMULATION_ONLY=true`; set `false` for Phase 8 live sending via BullMQ workers.
+- Campaign delivery follows queue mode: simulation while `QUEUE_SIMULATION_ONLY=true` (default until live is enabled); real BullMQ/Resend sends when `false`, capped by `QUEUE_DAILY_SEND_CAP`.
 - Legal pages are operator placeholders — obtain counsel-approved text before commercial use.
 - Logo/imagery: typographic wordmark until approved brand assets exist.
 

@@ -111,6 +111,24 @@ describe("test message sent copies", () => {
     }
   });
 
+  it("applies optional from and replyTo overrides for campaign delivery", async () => {
+    await submitSingleRecipientMessage(config, {
+      subject: "Campaign",
+      text: "Hello",
+      html: "<p>Hello</p>",
+      to: "one@example.com",
+      from: "sales@mail.binaries.nl",
+      replyTo: "sales@mail.binaries.nl",
+    });
+
+    const body = JSON.parse(String(resendRequests[0]?.init?.body)) as {
+      from: string;
+      reply_to: string;
+    };
+    expect(body.from).toContain("sales@mail.binaries.nl");
+    expect(body.reply_to).toBe("sales@mail.binaries.nl");
+  });
+
   it("reuses the individual-send IMAP append and does not send again to populate Sent", () => {
     const files = {
       individual: readFileSync(new URL("../services/individual-send.ts", import.meta.url), "utf8"),
