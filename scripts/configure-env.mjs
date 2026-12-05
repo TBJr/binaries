@@ -70,7 +70,10 @@ FRONTEND_URL=http://localhost:5173
 BETTER_AUTH_SECRET=${devAuthSecret}
 AUTH_EMAIL_DELIVERY=console
 RESEND_API_KEY=
+# Canonical Resend From on mail.binaries.nl (also use for inbound/campaign in production).
 RESEND_FROM_EMAIL=
+# RESEND_FROM_EMAIL=sales@mail.binaries.nl
+# RESEND_INBOUND_EMAIL=sales@mail.binaries.nl
 
 # Set AUTH_EMAIL_DELIVERY=resend to deliver auth mail through Resend.
 
@@ -119,7 +122,11 @@ BETTER_AUTH_SECRET=${prodAuthSecret}
 # Set to resend once RESEND_API_KEY and RESEND_FROM_EMAIL are configured.
 AUTH_EMAIL_DELIVERY=resend
 RESEND_API_KEY=
+# Production canonical address: sales@mail.binaries.nl
 RESEND_FROM_EMAIL=
+RESEND_INBOUND_EMAIL=
+CAMPAIGN_FROM_EMAIL=
+CAMPAIGN_REPLY_TO_EMAIL=
 
 # --- Database (Neon — production branch / database for Kivorenta) ---
 DATABASE_URL=postgresql://REPLACE_WITH_BINARIES_NL_PRODUCTION_NEON?sslmode=require
