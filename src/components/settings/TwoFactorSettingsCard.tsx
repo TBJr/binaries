@@ -137,7 +137,13 @@ export function TwoFactorSettingsCard({
         </div>
         {!security?.twoFactorEnabled ? (
           <>
-            <Button type="button" disabled={busy || !password} onClick={() => void startTotpEnrollment()}>
+            <Button
+              type="button"
+              disabled={!password}
+              pending={busy}
+              pendingLabel="Enabling…"
+              onClick={() => void startTotpEnrollment()}
+            >
               Enable authenticator app
             </Button>
             {totpUri ? (
@@ -154,11 +160,25 @@ export function TwoFactorSettingsCard({
           </>
         ) : (
           <>
-            <Button type="button" variant="outline" disabled={busy || !password} onClick={() => void regenerateBackupCodes()}>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={!password}
+              pending={busy}
+              pendingLabel="Regenerating…"
+              onClick={() => void regenerateBackupCodes()}
+            >
               Regenerate backup codes
             </Button>
             {!(security?.isSuperAdmin && security.twoFactorEnforcementRequired) ? (
-              <Button type="button" variant="destructive" disabled={busy || !password} onClick={() => void disableTwoFactor()}>
+              <Button
+                type="button"
+                variant="destructive"
+                disabled={!password}
+                pending={busy}
+                pendingLabel="Disabling…"
+                onClick={() => void disableTwoFactor()}
+              >
                 Disable 2FA
               </Button>
             ) : null}

@@ -101,6 +101,8 @@ export function RoleDetailsPage() {
   const [catalog, setCatalog] = useState<PermissionItem[]>([]);
   const [isSystem, setIsSystem] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [deleting, setDeleting] = useState(false);
 
   useEffect(() => {
     fetch("/api/admin/permissions", { credentials: "include" })
@@ -128,30 +130,42 @@ export function RoleDetailsPage() {
 
   async function save(event: React.FormEvent) {
     event.preventDefault();
+    if (saving || deleting) return;
     setError(null);
-    const response = await fetch(creating ? "/api/admin/roles" : `/api/admin/roles/${roleId}`, {
-      method: creating ? "POST" : "PATCH",
-      credentials: "include",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ key, name, description, permissions: selected }),
-    });
-    const payload = await response.json();
-    if (!response.ok) {
-      setError(payload.error ?? "Could not save the role.");
-      return;
+    setSaving(true);
+    try {
+      const response = await fetch(creating ? "/api/admin/roles" : `/api/admin/roles/${roleId}`, {
+        method: creating ? "POST" : "PATCH",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ key, name, description, permissions: selected }),
+      });
+      const payload = await response.json();
+      if (!response.ok) {
+        setError(payload.error ?? "Could not save the role.");
+        return;
+      }
+      navigate(`/app/admin/roles/${payload.role.id}/`);
+    } finally {
+      setSaving(false);
     }
-    navigate(`/app/admin/roles/${payload.role.id}/`);
   }
 
   async function remove() {
-    if (!roleId) return;
-    const response = await fetch(`/api/admin/roles/${roleId}`, { method: "DELETE", credentials: "include" });
-    const payload = await response.json();
-    if (!response.ok) {
-      setError(payload.error ?? "Could not delete the role.");
-      return;
+    if (!roleId || saving || deleting) return;
+    setError(null);
+    setDeleting(true);
+    try {
+      const response = await fetch(`/api/admin/roles/${roleId}`, { method: "DELETE", credentials: "include" });
+      const payload = await response.json();
+      if (!response.ok) {
+        setError(payload.error ?? "Could not delete the role.");
+        return;
+      }
+      navigate("/app/admin/roles/");
+    } finally {
+      setDeleting(false);
     }
-    navigate("/app/admin/roles/");
   }
 
   return (
@@ -201,8 +215,28 @@ export function RoleDetailsPage() {
           ))}
           {isSystem ? <p className="text-sm text-muted-foreground">System roles cannot be changed or deleted.</p> : (
             <div className="flex flex-col gap-2 sm:flex-row">
-              <Button type="submit" className="w-full sm:w-auto">{creating ? "Create role" : "Save role"}</Button>
-              {!creating ? <Button type="button" variant="outline" className="w-full sm:w-auto" onClick={() => void remove()}>Delete role</Button> : null}
+              <Button
+                type="submit"
+                className="w-full sm:w-auto"
+                pending={saving}
+                pendingLabel={creating ? "Creating…" : "Saving…"}
+                disabled={deleting}
+              >
+                {creating ? "Create role" : "Save role"}
+              </Button>
+              {!creating ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="w-full sm:w-auto"
+                  pending={deleting}
+                  pendingLabel="Deleting…"
+                  disabled={saving}
+                  onClick={() => void remove()}
+                >
+                  Delete role
+                </Button>
+              ) : null}
             </div>
           )}
         </form>

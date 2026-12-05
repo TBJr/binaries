@@ -35,6 +35,7 @@ export function SignupCodesPanel() {
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [revokingId, setRevokingId] = useState<string | null>(null);
 
   async function loadSignupCodes() {
     const response = await fetch("/api/admin/signup-codes", { credentials: "include" });
@@ -92,8 +93,10 @@ export function SignupCodesPanel() {
   }
 
   async function revoke(id: string) {
+    if (submitting || revokingId) return;
     setError(null);
     setMessage(null);
+    setRevokingId(id);
     try {
       const response = await fetch(`/api/admin/signup-codes/${id}/revoke`, {
         method: "POST",
@@ -108,6 +111,8 @@ export function SignupCodesPanel() {
       await loadSignupCodes();
     } catch {
       setError("Could not revoke signup code.");
+    } finally {
+      setRevokingId(null);
     }
   }
 
@@ -145,8 +150,8 @@ export function SignupCodesPanel() {
               ))}
             </select>
           </div>
-          <Button type="submit" disabled={submitting}>
-            {submitting ? "Generating…" : "Generate signup link"}
+          <Button type="submit" pending={submitting} pendingLabel="Generating…" disabled={Boolean(revokingId)}>
+            Generate signup link
           </Button>
         </form>
 
@@ -173,7 +178,15 @@ export function SignupCodesPanel() {
                 {code.roleKey} · {code.status} · expires {new Date(code.expiresAt).toLocaleString()}
               </span>
               {code.status === "active" ? (
-                <Button type="button" size="sm" variant="outline" onClick={() => void revoke(code.id)}>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  pending={revokingId === code.id}
+                  pendingLabel="Revoking…"
+                  disabled={submitting || Boolean(revokingId)}
+                  onClick={() => void revoke(code.id)}
+                >
                   Revoke
                 </Button>
               ) : null}

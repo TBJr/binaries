@@ -72,6 +72,7 @@ export function UsersPage() {
   const [error, setError] = useState<string | null>(null);
   const [pendingDelete, setPendingDelete] = useState<UserRow | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [inviting, setInviting] = useState(false);
 
   async function load() {
     const params = new URLSearchParams({ search, role, status, verification, page: "1", limit: "25" });
@@ -132,27 +133,33 @@ export function UsersPage() {
 
   async function invite(event: React.FormEvent) {
     event.preventDefault();
+    if (inviting) return;
     setMessage(null);
     setError(null);
-    const response = await fetch("/api/admin/users/invite", {
-      method: "POST",
-      credentials: "include",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ email, roleKeys: [inviteRole] }),
-    });
-    const payload = await response.json();
-    if (!response.ok) {
-      setError(payload.error ?? "The invitation could not be created.");
-      return;
+    setInviting(true);
+    try {
+      const response = await fetch("/api/admin/users/invite", {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email, roleKeys: [inviteRole] }),
+      });
+      const payload = await response.json();
+      if (!response.ok) {
+        setError(payload.error ?? "The invitation could not be created.");
+        return;
+      }
+      const delivery = payload.invitation?.deliveryStatus;
+      setMessage(
+        delivery === "sent"
+          ? "Invitation email sent."
+          : payload.invitation?.deliveryError ?? "Invitation saved, but the email was not sent.",
+      );
+      setEmail("");
+      await load();
+    } finally {
+      setInviting(false);
     }
-    const delivery = payload.invitation?.deliveryStatus;
-    setMessage(
-      delivery === "sent"
-        ? "Invitation email sent."
-        : payload.invitation?.deliveryError ?? "Invitation saved, but the email was not sent.",
-    );
-    setEmail("");
-    await load();
   }
 
   function canDeleteAccount(account: UserRow) {
@@ -312,15 +319,30 @@ export function UsersPage() {
             <form className="grid gap-3 md:grid-cols-[1fr_12rem_auto] md:items-end" onSubmit={(event) => void invite(event)}>
               <div className="space-y-2">
                 <Label htmlFor="invite-email">Email</Label>
-                <Input id="invite-email" type="email" value={email} onChange={(event) => setEmail(event.target.value)} required />
+                <Input
+                  id="invite-email"
+                  type="email"
+                  value={email}
+                  onChange={(event) => setEmail(event.target.value)}
+                  required
+                  disabled={inviting}
+                />
               </div>
               <div className="space-y-2">
                 <Label htmlFor="invite-role">Role</Label>
-                <select id="invite-role" className="native-select" value={inviteRole} onChange={(event) => setInviteRole(event.target.value)}>
+                <select
+                  id="invite-role"
+                  className="native-select"
+                  value={inviteRole}
+                  onChange={(event) => setInviteRole(event.target.value)}
+                  disabled={inviting}
+                >
                   {roleOptions.map((item) => <option key={item.id} value={item.key}>{item.name}</option>)}
                 </select>
               </div>
-              <Button type="submit">Send invitation</Button>
+              <Button type="submit" pending={inviting} pendingLabel="Sending…">
+                Send invitation
+              </Button>
             </form>
             <ul className="space-y-2 text-sm">
               {invitations.map((invitation) => (
