@@ -59,7 +59,9 @@ if (!queueEnv.QUEUE_ENABLED) {
 }
 
 startDispatcher();
-console.info("[dispatcher] listening");
+console.info(
+  `[dispatcher] listening mode=${queueEnv.QUEUE_SIMULATION_ONLY ? "simulation" : "delivery"} namespace=${queueEnv.QUEUE_NAMESPACE}`,
+);
 
 process.on("SIGINT", () => shutdown("SIGINT"));
 process.on("SIGTERM", () => shutdown("SIGTERM"));

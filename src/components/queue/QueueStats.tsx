@@ -1,11 +1,19 @@
 import { StatCard } from "@/components/shared/StatCard";
+import type { DailySendUsage, WorkerHealth } from "@/lib/queue-api";
 
 type QueueStatsProps = {
   stats: Record<string, number>;
   simulationOnly?: boolean;
+  dailySendUsage?: DailySendUsage | null;
+  worker?: WorkerHealth;
 };
 
-export function QueueStats({ stats, simulationOnly = true }: QueueStatsProps) {
+export function QueueStats({
+  stats,
+  simulationOnly = true,
+  dailySendUsage,
+  worker,
+}: QueueStatsProps) {
   const completed = simulationOnly
     ? (stats.simulation_completed ?? 0)
     : (stats.delivered ?? 0) + (stats.simulation_completed ?? 0);
@@ -28,19 +36,51 @@ export function QueueStats({ stats, simulationOnly = true }: QueueStatsProps) {
       <StatCard
         label={simulationOnly ? "Simulation completed" : "Delivered"}
         value={completed.toLocaleString()}
-        hint={simulationOnly ? "Not actual email delivery" : "Provider accepted the message"}
+        hint={
+          simulationOnly
+            ? "Not actual email delivery"
+            : "Provider accepted the message (not inbox delivery)"
+        }
       />
       <StatCard
         label="Failed"
         value={failed.toLocaleString()}
         hint={simulationOnly ? "Terminal simulation errors" : "Terminal send failures"}
       />
-      <StatCard label="Skipped" value={(stats.skipped ?? 0).toLocaleString()} hint="Ineligible at processing time" />
+      <StatCard
+        label="Skipped / deferred"
+        value={((stats.skipped ?? 0) + (stats.retry_wait ?? 0)).toLocaleString()}
+        hint="Ineligible, paused hold, or waiting on the daily cap"
+      />
       <StatCard
         label="Cancelled"
         value={(stats.cancelled ?? 0).toLocaleString()}
         hint={simulationOnly ? "Stopped before simulation" : "Stopped before delivery"}
       />
+      {!simulationOnly && dailySendUsage ? (
+        <StatCard
+          label="Daily send usage"
+          value={`${dailySendUsage.used.toLocaleString()} / ${dailySendUsage.cap.toLocaleString()}`}
+          hint={`${dailySendUsage.remaining.toLocaleString()} remaining today (UTC)`}
+        />
+      ) : null}
+      {worker ? (
+        <StatCard
+          label="Email worker"
+          value={
+            worker.status === "active"
+              ? "Active"
+              : worker.status === "stale"
+                ? "Stopped"
+                : "Unknown"
+          }
+          hint={
+            worker.lastSeenAt
+              ? `Last seen ${new Date(worker.lastSeenAt).toLocaleString()}`
+              : "No heartbeat yet"
+          }
+        />
+      ) : null}
     </div>
   );
 }

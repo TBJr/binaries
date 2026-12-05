@@ -16,6 +16,8 @@ const MAIL_TIMEOUTS = {
 export type SmtpSubmitResult = {
   accepted: boolean;
   messageId: string;
+  /** Provider-native id (e.g. Resend `id`); omit for SMTP. */
+  providerId?: string;
   acceptedRecipients: string[];
   rejectedRecipients: string[];
   response: string;
@@ -142,6 +144,7 @@ export async function submitComposerMessage(
     return {
       accepted: submitted.accepted,
       messageId: message.messageId,
+      ...(submitted.accepted ? { providerId: submitted.id } : {}),
       acceptedRecipients: submitted.accepted ? recipients : [],
       rejectedRecipients: submitted.accepted ? [] : recipients,
       response: submitted.accepted ? `Resend accepted message ${submitted.id}.` : submitted.response,
@@ -326,6 +329,7 @@ export async function submitSingleRecipientMessage(
     return {
       accepted: submitted.accepted,
       messageId,
+      ...(submitted.accepted ? { providerId: submitted.id } : {}),
       acceptedRecipients: submitted.accepted ? [to] : [],
       rejectedRecipients: submitted.accepted ? [] : [to],
       response: submitted.accepted ? `Resend accepted message ${submitted.id}.` : submitted.response,

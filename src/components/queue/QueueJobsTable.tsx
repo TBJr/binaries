@@ -38,6 +38,12 @@ export function QueueJobsTable({ jobs }: { jobs: DeliveryJob[] }) {
             <p className="text-xs text-muted-foreground">
               {job.attemptCount}/{job.maxAttempts} attempts · {formatDate(job.updatedAt)}
             </p>
+            {job.providerMessageId ? (
+              <p className="break-all text-xs text-muted-foreground">Provider: {job.providerMessageId}</p>
+            ) : null}
+            {job.lastErrorMessage ? (
+              <p className="text-xs text-destructive">{job.lastErrorMessage}</p>
+            ) : null}
           </li>
         ))}
       </ul>
@@ -49,6 +55,7 @@ export function QueueJobsTable({ jobs }: { jobs: DeliveryJob[] }) {
           <TableHead>Campaign</TableHead>
           <TableHead>Recipient</TableHead>
           <TableHead>Status</TableHead>
+          <TableHead>Provider / error</TableHead>
           <TableHead>Attempts</TableHead>
           <TableHead>Updated</TableHead>
         </TableRow>
@@ -69,6 +76,22 @@ export function QueueJobsTable({ jobs }: { jobs: DeliveryJob[] }) {
             <TableCell className="max-w-56 truncate">{job.recipientEmail ?? "—"}</TableCell>
             <TableCell>
               <QueueStatusBadge status={job.status} />
+            </TableCell>
+            <TableCell className="max-w-64 text-xs">
+              {job.providerMessageId ? (
+                <p className="truncate font-mono" title={job.providerMessageId}>
+                  {job.providerMessageId}
+                </p>
+              ) : null}
+              {job.lastErrorMessage ? (
+                <p className="truncate text-destructive" title={job.lastErrorMessage}>
+                  {job.lastErrorMessage}
+                </p>
+              ) : job.skipReason ? (
+                <p className="truncate text-muted-foreground">{job.skipReason}</p>
+              ) : !job.providerMessageId ? (
+                "—"
+              ) : null}
             </TableCell>
             <TableCell className="tabular-nums">
               {job.attemptCount}/{job.maxAttempts}

@@ -13,6 +13,8 @@ export type QueueEventType =
   | "job_delivered"
   | "job_send_failed"
   | "job_skipped"
+  | "job_paused_requeued"
+  | "job_deferred_daily_cap"
   | "job_cancelled"
   | "campaign_paused"
   | "campaign_resumed"

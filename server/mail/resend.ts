@@ -49,17 +49,20 @@ export async function sendResendEmail(
   }
 
   if (!response.ok) {
-    await response.body?.cancel();
     if (response.status >= 500) {
+      await response.body?.cancel();
       throw new MailboxError(
         "Resend did not confirm whether it accepted the message. Check the provider's delivery logs before retrying.",
         502,
         "SMTP_UNCERTAIN",
       );
     }
+    const detail = await readResendErrorDetail(response);
     return {
       accepted: false,
-      response: `Resend rejected the message (HTTP ${response.status}).`,
+      response: detail
+        ? `Resend rejected the message (HTTP ${response.status}: ${detail}).`
+        : `Resend rejected the message (HTTP ${response.status}).`,
     };
   }
 
@@ -91,16 +94,36 @@ export async function sendResendEmail(
   return { accepted: true, id: result.id };
 }
 
-async function readResendErrorName(response: Response) {
+function sanitizeResendErrorToken(value: string) {
+  return value.replace(/[^\w.\-:/ ]+/g, "").trim().slice(0, 120);
+}
+
+async function readResendErrorBody(response: Response): Promise<{ name: string | null; message: string | null }> {
   try {
     const body: unknown = await response.json();
-    if (body && typeof body === "object" && "name" in body && typeof body.name === "string") {
-      return body.name;
-    }
+    if (!body || typeof body !== "object") return { name: null, message: null };
+    const name =
+      "name" in body && typeof body.name === "string" ? sanitizeResendErrorToken(body.name) : null;
+    const message =
+      "message" in body && typeof body.message === "string"
+        ? sanitizeResendErrorToken(body.message)
+        : null;
+    return { name: name || null, message: message || null };
   } catch {
     // Ignore non-JSON error bodies; fall through to status-based handling.
   }
-  return null;
+  return { name: null, message: null };
+}
+
+async function readResendErrorName(response: Response) {
+  const { name } = await readResendErrorBody(response);
+  return name;
+}
+
+async function readResendErrorDetail(response: Response) {
+  const { name, message } = await readResendErrorBody(response);
+  if (name && message) return `${name}: ${message}`;
+  return name || message || null;
 }
 
 export async function verifyResendConnection(apiKey: string) {

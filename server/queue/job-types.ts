@@ -11,6 +11,11 @@ export function emailProcessingBullmqJobId(deliveryJobId: string) {
   return `email-${deliveryJobId}`;
 }
 
-export function campaignDispatchBullmqJobId(campaignId: string, generation: number) {
-  return `dispatch-${campaignId}-${generation}`;
+export function campaignDispatchBullmqJobId(
+  campaignId: string,
+  generation: number,
+  suffix?: string | number,
+) {
+  const base = `dispatch-${campaignId}-${generation}`;
+  return suffix === undefined || suffix === "" ? base : `${base}-${suffix}`;
 }

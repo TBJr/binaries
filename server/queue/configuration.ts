@@ -106,3 +106,9 @@ export function dailySendCapRedisKey(namespace: string, utcDate = new Date()) {
   const day = utcDate.toISOString().slice(0, 10);
   return `${namespace.trim() || "kivorenta"}:daily-sends:${day}`;
 }
+
+export function workerHeartbeatRedisKey(namespace: string) {
+  return `${namespace.trim() || "kivorenta"}:worker:email-processing:heartbeat`;
+}
+
+export const WORKER_HEARTBEAT_TTL_SECONDS = 60;

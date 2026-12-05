@@ -50,6 +50,28 @@ describe("Resend API delivery", () => {
     });
   });
 
+  it("includes a sanitized Resend error name for 4xx bodies", async () => {
+    vi.stubGlobal(
+      "fetch",
+      async () =>
+        Response.json(
+          { name: "validation_error", message: "Invalid `from` field" },
+          { status: 422 },
+        ),
+    );
+    await expect(
+      sendResendEmail("re_test_key", {
+        from: "sender@example.com",
+        to: ["recipient@example.com"],
+        subject: "Test",
+        text: "Hello",
+      }),
+    ).resolves.toEqual({
+      accepted: false,
+      response: "Resend rejected the message (HTTP 422: validation_error: Invalid from field).",
+    });
+  });
+
   it("marks timeouts and server errors as uncertain, not as safe-to-retry failures", async () => {
     vi.stubGlobal("fetch", async () => new Response(null, { status: 503 }));
     await expect(

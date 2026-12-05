@@ -20,15 +20,17 @@ import { isQueueEnabled } from "../queue/connection.js";
 import { loadQueueEnv } from "../queue/configuration.js";
 import { campaignDispatchBullmqJobId } from "../queue/job-types.js";
 import { getCampaignDispatchQueue } from "../queue/queues.js";
+import { getDailySendUsage } from "./daily-send-cap.js";
 import { recordQueueEvent } from "./queue-events.js";
 import {
   cancelPendingJobsForCampaign,
   publishPendingDeliveryJobs,
 } from "./queue-reconciliation.js";
+import { readWorkerHeartbeat } from "./worker-heartbeat.js";
 import type { CampaignStatus } from "../validation/campaigns.js";
 
 const ENQUEUEABLE_STATUSES: CampaignStatus[] = ["ready", "scheduled"];
-const ACTIVE_QUEUE_STATUSES: CampaignStatus[] = ["queued", "processing", "paused"];
+const ACTIVE_QUEUE_STATUSES: CampaignStatus[] = ["queued", "processing", "sending", "paused"];
 
 export function serializeDeliveryJob(row: typeof deliveryJobs.$inferSelect) {
   return {
@@ -86,11 +88,18 @@ export async function getQueueOverview(db: Database, userId: string) {
   }
 
   const queueEnv = loadQueueEnv();
+  const [dailyUsage, worker] = await Promise.all([
+    getDailySendUsage(queueEnv),
+    readWorkerHeartbeat(queueEnv),
+  ]);
+
   return {
     stats,
     queueEnabled: isQueueEnabled(),
     simulationOnly: queueEnv.QUEUE_SIMULATION_ONLY,
     dailySendCap: queueEnv.QUEUE_DAILY_SEND_CAP,
+    dailySendUsage: dailyUsage,
+    worker,
   };
 }
 
@@ -368,6 +377,11 @@ export async function updateCampaignSimulationProgress(db: Database, campaignId:
 
 export async function updateCampaignDeliveryProgress(db: Database, campaignId: string) {
   const queueEnv = loadQueueEnv();
+  const [campaign] = await db.select().from(campaigns).where(eq(campaigns.id, campaignId)).limit(1);
+  if (!campaign || campaign.queuePaused || campaign.status === "paused" || campaign.status === "cancelled") {
+    return;
+  }
+
   const counts = await db
     .select({
       status: deliveryJobs.status,
@@ -482,21 +496,57 @@ export async function resumeCampaignQueue(db: Database, userId: string, campaign
     throw new Error("NOT_RESUMABLE");
   }
 
+  const nextGeneration = campaign.queueGeneration + 1;
+
+  // Re-open jobs held while paused (worker cleared bullmq id and left them queued).
+  await db
+    .update(deliveryJobs)
+    .set({
+      status: "pending",
+      bullmqJobId: null,
+      finishedAt: null,
+      updatedAt: new Date(),
+      lastErrorCode: null,
+      lastErrorMessage: null,
+    })
+    .where(
+      and(
+        eq(deliveryJobs.campaignId, campaignId),
+        eq(deliveryJobs.queueGeneration, campaign.queueGeneration),
+        eq(deliveryJobs.status, "queued"),
+        sql`${deliveryJobs.bullmqJobId} is null`,
+      ),
+    );
+
   const [row] = await db
     .update(campaigns)
     .set({
       queuePaused: false,
       status: "queued",
+      queueGeneration: nextGeneration,
       revision: campaign.revision + 1,
       updatedAt: new Date(),
     })
     .where(and(eq(campaigns.id, campaignId), eq(campaigns.userId, userId)))
     .returning();
 
+  // Keep non-terminal jobs aligned with the campaign generation after resume.
+  await db
+    .update(deliveryJobs)
+    .set({ queueGeneration: nextGeneration, updatedAt: new Date() })
+    .where(
+      and(
+        eq(deliveryJobs.campaignId, campaignId),
+        eq(deliveryJobs.queueGeneration, campaign.queueGeneration),
+        sql`${deliveryJobs.status} in ('pending', 'queued', 'processing', 'retry_wait')`,
+      ),
+    );
+
   await recordQueueEvent(db, {
     campaignId,
     actorUserId: userId,
     eventType: "campaign_resumed",
+    metadata: { queueGeneration: nextGeneration },
   });
 
   if (isQueueEnabled()) {
@@ -504,7 +554,7 @@ export async function resumeCampaignQueue(db: Database, userId: string, campaign
     await dispatchQueue.add(
       "dispatch",
       { campaignId },
-      { jobId: campaignDispatchBullmqJobId(campaignId, campaign.queueGeneration) },
+      { jobId: campaignDispatchBullmqJobId(campaignId, nextGeneration, Date.now()) },
     );
   }
 
@@ -607,6 +657,32 @@ export async function getCampaignQueueSummary(db: Database, userId: string, camp
     .where(eq(deliveryJobs.campaignId, campaignId))
     .groupBy(deliveryJobs.status);
 
+  const recentErrors = await db
+    .select({
+      id: deliveryJobs.id,
+      status: deliveryJobs.status,
+      lastErrorCode: deliveryJobs.lastErrorCode,
+      lastErrorMessage: deliveryJobs.lastErrorMessage,
+      skipReason: deliveryJobs.skipReason,
+      providerMessageId: deliveryJobs.providerMessageId,
+      updatedAt: deliveryJobs.updatedAt,
+    })
+    .from(deliveryJobs)
+    .where(
+      and(
+        eq(deliveryJobs.campaignId, campaignId),
+        sql`${deliveryJobs.status} in ('send_failed', 'skipped', 'retry_wait')`,
+      ),
+    )
+    .orderBy(desc(deliveryJobs.updatedAt))
+    .limit(10);
+
+  const queueEnv = loadQueueEnv();
+  const [dailyUsage, worker] = await Promise.all([
+    getDailySendUsage(queueEnv),
+    readWorkerHeartbeat(queueEnv),
+  ]);
+
   return {
     campaign: {
       id: campaign.id,
@@ -614,9 +690,22 @@ export async function getCampaignQueueSummary(db: Database, userId: string, camp
       queuePaused: campaign.queuePaused,
       queueGeneration: campaign.queueGeneration,
       enqueuedAt: campaign.enqueuedAt?.toISOString() ?? null,
+      eligibleRecipientCount: campaign.eligibleRecipientCount,
     },
     jobCounts: counts,
-    simulationOnly: loadQueueEnv().QUEUE_SIMULATION_ONLY,
+    recentErrors: recentErrors.map((row) => ({
+      id: row.id,
+      status: row.status,
+      lastErrorCode: row.lastErrorCode,
+      lastErrorMessage: row.lastErrorMessage,
+      skipReason: row.skipReason,
+      providerMessageId: row.providerMessageId,
+      updatedAt: row.updatedAt.toISOString(),
+    })),
+    simulationOnly: queueEnv.QUEUE_SIMULATION_ONLY,
+    dailySendCap: queueEnv.QUEUE_DAILY_SEND_CAP,
+    dailySendUsage: dailyUsage,
+    worker,
   };
 }
 

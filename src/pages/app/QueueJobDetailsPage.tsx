@@ -74,9 +74,27 @@ export function QueueJobDetailsPage() {
               <p>Campaign: <Link className="underline" to={`/app/campaigns/${job.campaignId}/`}>{job.campaignId}</Link></p>
               <p className="break-all">Recipient: {email ?? "—"}</p>
               <p>Attempts: {job.attemptCount}/{job.maxAttempts}</p>
-              {job.providerMessageId ? <p className="break-all">Provider message id: {job.providerMessageId}</p> : null}
+              {job.providerMessageId ? (
+                <p className="break-all">
+                  <span className="text-muted-foreground">Provider message id (Resend):</span>{" "}
+                  {job.providerMessageId}
+                </p>
+              ) : (
+                <p className="text-muted-foreground">No provider message id stored yet.</p>
+              )}
+              {job.lastErrorCode ? (
+                <p>
+                  <span className="text-muted-foreground">Error code:</span> {job.lastErrorCode}
+                </p>
+              ) : null}
               {job.lastErrorMessage && <p className="text-destructive">Last error: {job.lastErrorMessage}</p>}
               {job.skipReason && <p>Skip reason: {job.skipReason}</p>}
+              {job.status === "delivered" ? (
+                <p className="text-xs text-muted-foreground">
+                  Delivered means the provider accepted the request. Check Resend’s Sending view with the
+                  provider message id above.
+                </p>
+              ) : null}
               {["simulation_failed", "send_failed", "retry_wait"].includes(job.status) && (
                 <Button size="sm" variant="outline" onClick={retry}>Retry job</Button>
               )}

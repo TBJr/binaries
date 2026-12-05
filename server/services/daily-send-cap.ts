@@ -1,9 +1,13 @@
 import { dailySendCapRedisKey, loadQueueEnv, type QueueEnv } from "../queue/configuration.js";
-import { getRedisConnection } from "../queue/connection.js";
+import { getRedisConnection, isQueueEnabled } from "../queue/connection.js";
 
-function secondsUntilUtcMidnight(now = new Date()) {
+export function secondsUntilUtcMidnight(now = new Date()) {
   const next = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1));
   return Math.max(1, Math.ceil((next.getTime() - now.getTime()) / 1000));
+}
+
+export function msUntilUtcMidnight(now = new Date()) {
+  return secondsUntilUtcMidnight(now) * 1000;
 }
 
 export type DailySendCapReservation =
@@ -36,5 +40,23 @@ export async function releaseDailySendSlot(env: QueueEnv = loadQueueEnv()) {
   const next = await redis.decr(key);
   if (next < 0) {
     await redis.set(key, "0", "EX", secondsUntilUtcMidnight(), "XX");
+  }
+}
+
+export async function getDailySendUsage(env: QueueEnv = loadQueueEnv()): Promise<{
+  used: number;
+  cap: number;
+  remaining: number;
+} | null> {
+  if (!isQueueEnabled()) return null;
+  try {
+    const redis = getRedisConnection();
+    const key = dailySendCapRedisKey(env.QUEUE_NAMESPACE);
+    const raw = await redis.get(key);
+    const used = Math.max(0, Number.parseInt(raw ?? "0", 10) || 0);
+    const cap = env.QUEUE_DAILY_SEND_CAP;
+    return { used, cap, remaining: Math.max(0, cap - used) };
+  } catch {
+    return null;
   }
 }
