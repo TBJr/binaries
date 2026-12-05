@@ -5,7 +5,7 @@ import { CsvParseError } from "../lib/csv-parse.js";
 import { executeCsvImport, previewCsvImport } from "../services/contact-import.js";
 import { csvColumnMappingSchema } from "../validation/contact-import.js";
 
-const recordAuditEvent = vi.fn(async () => undefined);
+const recordAuditEvent = vi.fn();
 
 vi.mock("../services/audit-log.js", () => ({
   recordAuditEvent: (...args: unknown[]) => recordAuditEvent(...args),
