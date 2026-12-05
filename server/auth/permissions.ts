@@ -142,7 +142,10 @@ const EDITOR = [
 const CAMPAIGN_MANAGER = [
   ...EDITOR,
   "contacts.create",
+  "contacts.update",
   "contacts.import",
+  "lists.create",
+  "lists.update",
   "campaigns.create",
   "campaigns.update",
   "campaigns.prepare",
@@ -156,6 +159,7 @@ const CAMPAIGN_MANAGER = [
 
 const ADMIN = [
   ...CAMPAIGN_MANAGER,
+  "contacts.export",
   "users.read",
   "users.create",
   "users.update",
@@ -300,14 +304,20 @@ export function permissionForRequest(path: string, method: string): PermissionKe
   }
   if (normalized.startsWith("/api/contact-lists") || normalized.startsWith("/api/lists")) {
     if (method === "GET") return "lists.read";
-    if (method === "POST") return "lists.create";
-    if (method === "DELETE") return "lists.delete";
+    if (method === "POST" && (normalized === "/api/contact-lists" || normalized === "/api/lists")) {
+      return "lists.create";
+    }
+    if (method === "DELETE" && /^\/api\/(contact-lists|lists)\/[^/]+$/.test(normalized)) {
+      return "lists.delete";
+    }
     return "lists.update";
   }
   if (normalized.startsWith("/api/contacts") || normalized.startsWith("/api/suppressions")) {
     if (method === "GET") return "contacts.read";
-    if (method === "POST") return "contacts.create";
-    if (method === "DELETE") return "contacts.delete";
+    if (method === "DELETE" || normalized === "/api/contacts/bulk/delete") return "contacts.delete";
+    if (method === "POST" && (normalized === "/api/contacts" || normalized === "/api/suppressions")) {
+      return "contacts.create";
+    }
     return "contacts.update";
   }
   if (normalized.startsWith("/api/drafts")) {

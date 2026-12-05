@@ -3,7 +3,7 @@ import type { Hono } from "hono";
 import { createLiveDb } from "../db/index.js";
 import { loadEnv } from "../env.js";
 import { validationError } from "../lib/http-errors.js";
-import { resolveRecipientOwnerId } from "../lib/org-workspace.js";
+import { resolveCampaignOwnerId, resolveRecipientOwnerId } from "../lib/org-workspace.js";
 import { getSessionUser } from "../lib/session.js";
 import {
   createCampaign,
@@ -36,7 +36,7 @@ export function registerCampaignRoutes(app: Hono) {
   app.get("/api/campaigns/stats", async (c) => {
     const user = await getSessionUser(c.req.raw.headers);
     if (!user) return c.json({ error: "Unauthorized" }, 401);
-    const stats = await getCampaignStats(db, user.id);
+    const stats = await getCampaignStats(db, resolveCampaignOwnerId(user));
     return c.json({ stats });
   });
 
@@ -52,7 +52,7 @@ export function registerCampaignRoutes(app: Hono) {
     });
     if (!parsed.success) return c.json(validationError(parsed.error), 400);
 
-    const result = await listCampaigns(db, user.id, parsed.data);
+    const result = await listCampaigns(db, resolveCampaignOwnerId(user), parsed.data);
     return c.json(result);
   });
 
@@ -64,7 +64,7 @@ export function registerCampaignRoutes(app: Hono) {
     const parsed = createCampaignSchema.safeParse(body);
     if (!parsed.success) return c.json(validationError(parsed.error), 400);
 
-    const row = await createCampaign(db, user.id, parsed.data);
+    const row = await createCampaign(db, resolveCampaignOwnerId(user), parsed.data, user.id);
     return c.json({ campaign: serializeCampaign(row) }, 201);
   });
 
@@ -75,7 +75,7 @@ export function registerCampaignRoutes(app: Hono) {
     const params = campaignIdParamSchema.safeParse({ id: c.req.param("id") });
     if (!params.success) return c.json({ error: "Campaign not found" }, 404);
 
-    const detail = await getCampaignDetail(db, user.id, params.data.id);
+    const detail = await getCampaignDetail(db, resolveCampaignOwnerId(user), params.data.id);
     if (!detail) return c.json({ error: "Campaign not found" }, 404);
 
     return c.json(detail);
@@ -95,10 +95,11 @@ export function registerCampaignRoutes(app: Hono) {
     try {
       const row = await updateCampaign(
         db,
-        user.id,
+        resolveCampaignOwnerId(user),
         params.data.id,
         parsed.data,
         resolveRecipientOwnerId(user),
+        user.id,
       );
       if (!row) return c.json({ error: "Campaign not found" }, 404);
       return c.json({ campaign: serializeCampaign(row) });
@@ -135,7 +136,7 @@ export function registerCampaignRoutes(app: Hono) {
     if (!params.success) return c.json({ error: "Campaign not found" }, 404);
 
     try {
-      const deleted = await deleteCampaign(db, user.id, params.data.id);
+      const deleted = await deleteCampaign(db, resolveCampaignOwnerId(user), params.data.id, user.id);
       if (!deleted) return c.json({ error: "Campaign not found" }, 404);
       return c.json({ ok: true });
     } catch (error) {
@@ -153,7 +154,7 @@ export function registerCampaignRoutes(app: Hono) {
     const params = campaignIdParamSchema.safeParse({ id: c.req.param("id") });
     if (!params.success) return c.json({ error: "Campaign not found" }, 404);
 
-    const row = await duplicateCampaign(db, user.id, params.data.id);
+    const row = await duplicateCampaign(db, resolveCampaignOwnerId(user), params.data.id, user.id);
     if (!row) return c.json({ error: "Campaign not found" }, 404);
 
     return c.json({ campaign: serializeCampaign(row) }, 201);
@@ -195,7 +196,12 @@ export function registerCampaignRoutes(app: Hono) {
     const params = campaignIdParamSchema.safeParse({ id: c.req.param("id") });
     if (!params.success) return c.json({ error: "Campaign not found" }, 404);
 
-    const result = await validateCampaign(db, user.id, params.data.id, resolveRecipientOwnerId(user));
+    const result = await validateCampaign(
+      db,
+      resolveCampaignOwnerId(user),
+      params.data.id,
+      resolveRecipientOwnerId(user),
+    );
     if (!result) return c.json({ error: "Campaign not found" }, 404);
 
     return c.json(result);
@@ -215,10 +221,11 @@ export function registerCampaignRoutes(app: Hono) {
     try {
       const result = await prepareCampaign(
         db,
-        user.id,
+        resolveCampaignOwnerId(user),
         params.data.id,
         parsed.data,
         resolveRecipientOwnerId(user),
+        user.id,
       );
       if (!result) return c.json({ error: "Campaign not found" }, 404);
 
@@ -278,7 +285,7 @@ export function registerCampaignRoutes(app: Hono) {
     if (!params.success) return c.json({ error: "Campaign not found" }, 404);
 
     try {
-      const row = await cancelCampaignQueue(db, user.id, params.data.id);
+      const row = await cancelCampaignQueue(db, resolveCampaignOwnerId(user), params.data.id, user.id);
       if (!row) return c.json({ error: "Campaign not found" }, 404);
       return c.json({ campaign: serializeCampaign(row) });
     } catch (error) {
@@ -296,7 +303,7 @@ export function registerCampaignRoutes(app: Hono) {
     const params = campaignIdParamSchema.safeParse({ id: c.req.param("id") });
     if (!params.success) return c.json({ error: "Campaign not found" }, 404);
 
-    const events = await listCampaignEvents(db, user.id, params.data.id);
+    const events = await listCampaignEvents(db, resolveCampaignOwnerId(user), params.data.id);
     if (!events) return c.json({ error: "Campaign not found" }, 404);
 
     return c.json({ events });

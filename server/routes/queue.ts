@@ -3,6 +3,7 @@ import type { Hono } from "hono";
 import { createLiveDb } from "../db/index.js";
 import { loadEnv } from "../env.js";
 import { validationError } from "../lib/http-errors.js";
+import { resolveCampaignOwnerId } from "../lib/org-workspace.js";
 import { getSessionUser } from "../lib/session.js";
 import { isQueueEnabled } from "../queue/connection.js";
 import { loadQueueEnv } from "../queue/configuration.js";
@@ -34,7 +35,7 @@ export function registerQueueRoutes(app: Hono) {
   app.get("/api/queue/overview", async (c) => {
     const user = await getSessionUser(c.req.raw.headers);
     if (!user) return c.json({ error: "Unauthorized" }, 401);
-    const overview = await getQueueOverview(db, user.id);
+    const overview = await getQueueOverview(db, resolveCampaignOwnerId(user));
     return c.json(overview);
   });
 
@@ -51,7 +52,7 @@ export function registerQueueRoutes(app: Hono) {
     });
     if (!parsed.success) return c.json(validationError(parsed.error), 400);
 
-    const result = await listDeliveryJobs(db, user.id, parsed.data);
+    const result = await listDeliveryJobs(db, resolveCampaignOwnerId(user), parsed.data);
     return c.json(result);
   });
 
@@ -62,7 +63,7 @@ export function registerQueueRoutes(app: Hono) {
     const params = deliveryJobIdParamSchema.safeParse({ id: c.req.param("id") });
     if (!params.success) return c.json({ error: "Job not found" }, 404);
 
-    const detail = await getDeliveryJobDetail(db, user.id, params.data.id);
+    const detail = await getDeliveryJobDetail(db, resolveCampaignOwnerId(user), params.data.id);
     if (!detail) return c.json({ error: "Job not found" }, 404);
     return c.json(detail);
   });
@@ -77,7 +78,7 @@ export function registerQueueRoutes(app: Hono) {
     });
     if (!parsed.success) return c.json(validationError(parsed.error), 400);
 
-    const events = await listQueueEvents(db, user.id, parsed.data);
+    const events = await listQueueEvents(db, resolveCampaignOwnerId(user), parsed.data);
     if (!events) return c.json({ error: "Not found" }, 404);
     return c.json({ events });
   });
@@ -89,7 +90,7 @@ export function registerQueueRoutes(app: Hono) {
     const params = campaignIdParamSchema.safeParse({ id: c.req.param("id") });
     if (!params.success) return c.json({ error: "Campaign not found" }, 404);
 
-    const summary = await getCampaignQueueSummary(db, user.id, params.data.id);
+    const summary = await getCampaignQueueSummary(db, resolveCampaignOwnerId(user), params.data.id);
     if (!summary) return c.json({ error: "Campaign not found" }, 404);
     return c.json(summary);
   });
@@ -106,7 +107,12 @@ export function registerQueueRoutes(app: Hono) {
     if (!params.success) return c.json({ error: "Campaign not found" }, 404);
 
     try {
-      const result = await enqueueCampaignForSimulation(db, user.id, params.data.id);
+      const result = await enqueueCampaignForSimulation(
+        db,
+        resolveCampaignOwnerId(user),
+        params.data.id,
+        user.id,
+      );
       if (!result) return c.json({ error: "Campaign not found" }, 404);
       return c.json({
         campaign: result.campaign ? serializeCampaign(result.campaign) : null,
@@ -139,7 +145,7 @@ export function registerQueueRoutes(app: Hono) {
     if (!params.success) return c.json({ error: "Campaign not found" }, 404);
 
     try {
-      const row = await pauseCampaignQueue(db, user.id, params.data.id);
+      const row = await pauseCampaignQueue(db, resolveCampaignOwnerId(user), params.data.id, user.id);
       if (!row) return c.json({ error: "Campaign not found" }, 404);
       return c.json({ campaign: serializeCampaign(row) });
     } catch (error) {
@@ -158,7 +164,7 @@ export function registerQueueRoutes(app: Hono) {
     if (!params.success) return c.json({ error: "Campaign not found" }, 404);
 
     try {
-      const row = await resumeCampaignQueue(db, user.id, params.data.id);
+      const row = await resumeCampaignQueue(db, resolveCampaignOwnerId(user), params.data.id, user.id);
       if (!row) return c.json({ error: "Campaign not found" }, 404);
       return c.json({ campaign: serializeCampaign(row) });
     } catch (error) {
@@ -181,7 +187,7 @@ export function registerQueueRoutes(app: Hono) {
     if (!params.success) return c.json({ error: "Job not found" }, 404);
 
     try {
-      const row = await retryDeliveryJob(db, user.id, params.data.id);
+      const row = await retryDeliveryJob(db, resolveCampaignOwnerId(user), params.data.id, user.id);
       if (!row) return c.json({ error: "Job not found" }, 404);
       return c.json({ job: serializeDeliveryJob(row) });
     } catch (error) {

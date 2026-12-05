@@ -73,6 +73,18 @@ describe("admin authorization", () => {
     expect(permissionForRequest("/api/drafts", "GET")).toBe("drafts.read");
   });
 
+  it("maps shared recipient and campaign mutations to role permissions", () => {
+    expect(permissionForRequest("/api/contacts", "POST")).toBe("contacts.create");
+    expect(permissionForRequest("/api/contacts/bulk/unsubscribe", "POST")).toBe("contacts.update");
+    expect(permissionForRequest("/api/contacts/bulk/delete", "POST")).toBe("contacts.delete");
+    expect(permissionForRequest("/api/contacts/abc", "DELETE")).toBe("contacts.delete");
+    expect(permissionForRequest("/api/contact-lists", "POST")).toBe("lists.create");
+    expect(permissionForRequest("/api/contact-lists/abc/contacts", "POST")).toBe("lists.update");
+    expect(permissionForRequest("/api/contact-lists/abc", "DELETE")).toBe("lists.delete");
+    expect(permissionForRequest("/api/campaigns", "POST")).toBe("campaigns.create");
+    expect(permissionForRequest("/api/campaigns/abc", "DELETE")).toBe("campaigns.delete");
+  });
+
   it("decides permanent user deletion without touching the database", () => {
     expect(
       userDeleteDecision({
