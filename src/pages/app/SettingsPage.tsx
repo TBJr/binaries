@@ -352,7 +352,7 @@ export function SettingsPage() {
   const showContent = !loading && !restricted && !loadError && (canManageMailbox ? Boolean(status) : canSendTest);
   const pageDescription = testOnly
     ? "Send a controlled test message to an allowlisted recipient or test list."
-    : "Configure outbound email delivery and optional Spacemail inbox access.";
+    : "Configure outbound delivery (Resend or Spacemail SMTP) and optional Spacemail IMAP for Inbox and Sent.";
 
   function renderTestMessageCard() {
     return (
@@ -562,7 +562,7 @@ export function SettingsPage() {
                   <CardHeader>
                     <CardTitle>Outbound email provider</CardTitle>
                     <CardDescription>
-                      This setting applies to all system email, including sign-in verification, password resets, invitations, and mailbox sends. Spacemail inbox access remains separate.
+                      Chooses how the app sends mail (sign-in verification, password resets, invitations, compose, and test sends). Resend is outbound only and does not provide Inbox or Sent. Spacemail IMAP is configured separately for mailbox folders.
                     </CardDescription>
                   </CardHeader>
                   <CardContent className="space-y-4">
@@ -618,16 +618,20 @@ export function SettingsPage() {
                 </Card>
                 <Card>
                   <CardHeader>
-                    <CardTitle>Email account</CardTitle>
-                    <CardDescription>Connection status for the configured mailbox.</CardDescription>
+                    <CardTitle>Outbound and mailbox status</CardTitle>
+                    <CardDescription>
+                      Outbound uses Resend or Spacemail SMTP. Inbox and the IMAP Sent folder require Spacemail IMAP (`SPACEMAIL_*`). Sending history always records outbound accepts when IMAP is off.
+                    </CardDescription>
                   </CardHeader>
                   <CardContent className="space-y-4 text-sm">
                     <div className="space-y-1">
-                      <p className="text-muted-foreground">Email account</p>
+                      <p className="text-muted-foreground">IMAP mailbox account</p>
                       <p className="break-all">{status.accountEmail ?? "Not configured"}</p>
                     </div>
                     <div className="space-y-1">
-                      <p className="text-muted-foreground">Resend sending address</p>
+                      <p className="text-muted-foreground">
+                        {status.provider === "resend" ? "Resend sending address" : "SMTP sending address"}
+                      </p>
                       <p className="break-all">{status.senderEmail ?? "Not configured"}</p>
                     </div>
                     <div className="flex flex-wrap items-center justify-between gap-3">
@@ -640,11 +644,16 @@ export function SettingsPage() {
                       <p className="text-destructive">{status.outgoing.error}</p>
                     ) : null}
                     <div className="flex flex-wrap items-center justify-between gap-3">
-                      <p className="min-w-0 wrap-break-word">Incoming mail server</p>
+                      <p className="min-w-0 wrap-break-word">Spacemail IMAP (Inbox / Sent)</p>
                       <Badge variant={connectionVariant(status.incoming.status)}>
                         {connectionLabel(status.incoming.status)}
                       </Badge>
                     </div>
+                    {!status.incomingConfigured ? (
+                      <p className="text-muted-foreground">
+                        Incoming mail is not configured. Resend cannot receive mail. Set `SPACEMAIL_EMAIL`, `SPACEMAIL_PASSWORD`, and `SPACEMAIL_IMAP_*` to enable Inbox and Sent.
+                      </p>
+                    ) : null}
                     {status.incoming.error ? (
                       <p className="text-destructive">{status.incoming.error}</p>
                     ) : null}

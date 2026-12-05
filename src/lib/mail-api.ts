@@ -74,6 +74,8 @@ export type MailStatus = {
   senderEmail: string | null;
   testRecipients: string[];
   senderName: string | null;
+  /** Spacemail IMAP is configured for Inbox/Sent. Resend does not provide inbox access. */
+  incomingConfigured: boolean;
   outgoing: { status: ConnectionState; error: string | null };
   incoming: { status: ConnectionState; error: string | null };
   lastCheckedAt: string | null;

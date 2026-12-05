@@ -2,6 +2,7 @@ import type { Hono } from "hono";
 
 import { createLiveDb } from "../db/index.js";
 import { loadEnv } from "../env.js";
+import { CsvParseError } from "../lib/csv-parse.js";
 import { validationError } from "../lib/http-errors.js";
 import { resolveRecipientOwnerId } from "../lib/org-workspace.js";
 import { getSessionUser } from "../lib/session.js";
@@ -14,6 +15,13 @@ import {
 const env = loadEnv();
 const db = createLiveDb(env);
 
+function csvParseFailure(error: unknown) {
+  if (error instanceof CsvParseError) {
+    return { error: error.message };
+  }
+  return null;
+}
+
 export function registerContactImportRoutes(app: Hono) {
   app.post("/api/contacts/import/preview", async (c) => {
     const user = await getSessionUser(c.req.raw.headers);
@@ -23,8 +31,14 @@ export function registerContactImportRoutes(app: Hono) {
     const parsed = importPreviewSchema.safeParse(body);
     if (!parsed.success) return c.json(validationError(parsed.error), 400);
 
-    const preview = previewCsvImport(parsed.data.csvText);
-    return c.json({ preview });
+    try {
+      const preview = previewCsvImport(parsed.data.csvText);
+      return c.json({ preview });
+    } catch (error) {
+      const failure = csvParseFailure(error);
+      if (failure) return c.json(failure, 400);
+      throw error;
+    }
   });
 
   app.post("/api/contacts/import", async (c) => {
@@ -36,13 +50,19 @@ export function registerContactImportRoutes(app: Hono) {
     const parsed = importContactsSchema.safeParse(body);
     if (!parsed.success) return c.json(validationError(parsed.error), 400);
 
-    const result = await executeCsvImport(
-      db,
-      ownerId,
-      parsed.data.csvText,
-      parsed.data.mapping,
-      user.id,
-    );
-    return c.json({ result });
+    try {
+      const result = await executeCsvImport(
+        db,
+        ownerId,
+        parsed.data.csvText,
+        parsed.data.mapping,
+        user.id,
+      );
+      return c.json({ result });
+    } catch (error) {
+      const failure = csvParseFailure(error);
+      if (failure) return c.json(failure, 400);
+      throw error;
+    }
   });
 }

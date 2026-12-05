@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 import {
+  HISTORY_ROUTE,
   SENT_ROUTE,
   canSubmitTestSend,
   destinationAfterTestSend,
@@ -35,7 +36,7 @@ function expectNoDeliveryClaim(message: string) {
 }
 
 describe("single recipient test send", () => {
-  it("shows a success notification and uses the Sent route after SMTP accepts", () => {
+  it("shows a success notification and uses the Sent route after SMTP accepts with an IMAP copy", () => {
     const followUp = singleTestSendFollowUp(
       { smtpAccepted: true, status: "accepted", sentCopyStatus: "appended" },
       false,
@@ -44,6 +45,17 @@ describe("single recipient test send", () => {
     expect(followUp.message).toBe("Test message sent successfully.");
     expect(followUp.navigateTo).toBe(SENT_ROUTE);
     expect(followUp.navigateTo).toBe("/app/sent/");
+    expectNoDeliveryClaim(followUp.message);
+  });
+
+  it("opens Sending history when IMAP sent copies are not configured", () => {
+    const followUp = singleTestSendFollowUp(
+      { smtpAccepted: true, status: "accepted", sentCopyStatus: "not_configured" },
+      false,
+    );
+    expect(followUp.tone).toBe("success");
+    expect(followUp.navigateTo).toBe(HISTORY_ROUTE);
+    expect(followUp.message).toContain("Sending history");
     expectNoDeliveryClaim(followUp.message);
   });
 
@@ -67,11 +79,23 @@ describe("single recipient test send", () => {
     expect(followUp.message).toContain("Check the provider's delivery logs before retrying.");
   });
 
-  it("keeps a duplicate replay from submitting again and still opens Sent when it was accepted", () => {
-    const followUp = singleTestSendFollowUp({ smtpAccepted: true, status: "accepted" }, true);
-    expect(followUp.navigateTo).toBe(SENT_ROUTE);
+  it("keeps a duplicate replay from submitting again and opens History when IMAP was not configured", () => {
+    const followUp = singleTestSendFollowUp(
+      { smtpAccepted: true, status: "accepted", sentCopyStatus: "not_configured" },
+      true,
+    );
+    expect(followUp.navigateTo).toBe(HISTORY_ROUTE);
     expect(followUp.message).toContain("already submitted");
     expect(followUp.message).toContain("No additional message was sent.");
+  });
+
+  it("opens Sent for a duplicate replay when an IMAP copy was saved", () => {
+    const followUp = singleTestSendFollowUp(
+      { smtpAccepted: true, status: "accepted", sentCopyStatus: "appended" },
+      true,
+    );
+    expect(followUp.navigateTo).toBe(SENT_ROUTE);
+    expect(followUp.message).toContain("already submitted");
   });
 });
 
@@ -106,11 +130,12 @@ describe("thrown test-send failures", () => {
 });
 
 describe("test list results", () => {
-  it("reports every SMTP accept and navigates when the list fully succeeds", () => {
+  it("reports every SMTP accept and opens Sending history when the list fully succeeds", () => {
     const followUp = testListFollowUp(list({ smtpAccepted: 2 }), false);
     expect(followUp.tone).toBe("success");
-    expect(followUp.message).toBe("2 test messages accepted by SMTP.");
-    expect(followUp.navigateTo).toBe(SENT_ROUTE);
+    expect(followUp.message).toContain("2 test messages accepted by SMTP.");
+    expect(followUp.message).toContain("Sending history");
+    expect(followUp.navigateTo).toBe(HISTORY_ROUTE);
     expect(followUp.action).toBeNull();
     expectNoDeliveryClaim(followUp.message);
     expect(testListResultHeading(list({ smtpAccepted: 2 }))).toBe("Test send complete");
@@ -118,8 +143,8 @@ describe("test list results", () => {
 
   it("pluralizes a single accepted test-list message", () => {
     const followUp = testListFollowUp(list({ smtpAccepted: 1 }), false);
-    expect(followUp.message).toBe("1 test message accepted by SMTP.");
-    expect(followUp.navigateTo).toBe(SENT_ROUTE);
+    expect(followUp.message).toContain("1 test message accepted by SMTP.");
+    expect(followUp.navigateTo).toBe(HISTORY_ROUTE);
   });
 
   it("warns and stays on Settings when some recipients fail", () => {
@@ -128,7 +153,7 @@ describe("test list results", () => {
     expect(followUp.tone).toBe("warning");
     expect(followUp.navigateTo).toBeNull();
     expect(followUp.message).toBe("2 messages were accepted by SMTP, but 1 failed.");
-    expect(followUp.action).toEqual({ label: "View Sent", to: SENT_ROUTE });
+    expect(followUp.action).toEqual({ label: "View Sending history", to: HISTORY_ROUTE });
     expect(testListResultHeading(summary)).toBe("Test send incomplete");
     expectNoDeliveryClaim(followUp.message);
   });
@@ -195,11 +220,19 @@ describe("test list results", () => {
 });
 
 describe("navigation timing", () => {
-  const success = singleTestSendFollowUp({ smtpAccepted: true, status: "accepted" }, false);
+  const successWithSentCopy = singleTestSendFollowUp(
+    { smtpAccepted: true, status: "accepted", sentCopyStatus: "appended" },
+    false,
+  );
+  const successWithoutImap = singleTestSendFollowUp(
+    { smtpAccepted: true, status: "accepted", sentCopyStatus: "not_configured" },
+    false,
+  );
 
-  it("uses the existing Sent route only after the request settles", () => {
-    expect(destinationAfterTestSend("pending", success)).toBeNull();
-    expect(destinationAfterTestSend("settled", success)).toBe("/app/sent/");
+  it("uses the destination route only after the request settles", () => {
+    expect(destinationAfterTestSend("pending", successWithSentCopy)).toBeNull();
+    expect(destinationAfterTestSend("settled", successWithSentCopy)).toBe(SENT_ROUTE);
+    expect(destinationAfterTestSend("settled", successWithoutImap)).toBe(HISTORY_ROUTE);
     expect(destinationAfterTestSend("settled", null)).toBeNull();
     expect(destinationAfterTestSend("settled", testListFollowUp(list({ smtpAccepted: 1, failed: 1 }), false))).toBeNull();
   });

@@ -1,6 +1,6 @@
 import { Inbox, Send } from "lucide-react";
 import { useEffect, useState } from "react";
-import { useLocation, useSearchParams } from "react-router-dom";
+import { Link, useLocation, useSearchParams } from "react-router-dom";
 
 import { FolderNav } from "@/components/mail/FolderNav";
 import { MessageList } from "@/components/mail/MessageList";
@@ -8,10 +8,17 @@ import { PageMeta } from "@/components/layout/PageMeta";
 import { AppPageContainer } from "@/components/shared/AppPageContainer";
 import { EmptyState } from "@/components/shared/EmptyState";
 import { PageHeader } from "@/components/shared/PageHeader";
+import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { listInbox, listMailbox, listSent, MailApiError, type MailMessageList } from "@/lib/mail-api";
 import { readSentRefreshToken } from "@/lib/test-send-follow-up";
+
+function isIncomingNotConfigured(error: unknown) {
+  if (!(error instanceof MailApiError)) return false;
+  if (error.status === 503) return true;
+  return /incoming mailbox credentials are not configured/i.test(error.message);
+}
 
 export function MailboxScreen({ mode }: { mode: "inbox" | "sent" }) {
   const location = useLocation();
@@ -21,6 +28,7 @@ export function MailboxScreen({ mode }: { mode: "inbox" | "sent" }) {
   const [listing, setListing] = useState<MailMessageList | null>(null);
   const [loadedKey, setLoadedKey] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [needsImap, setNeedsImap] = useState(false);
   const [restricted, setRestricted] = useState(false);
   const refreshSent = mode === "sent" ? readSentRefreshToken(location.state) : "";
   const requestKey = `${mode}:${folderQuery ?? ""}:${page}:${refreshSent}`;
@@ -40,6 +48,7 @@ export function MailboxScreen({ mode }: { mode: "inbox" | "sent" }) {
         if (cancelled) return;
         setListing(messageResult);
         setError(null);
+        setNeedsImap(false);
         setRestricted(false);
         setLoadedKey(requestKey);
       })
@@ -47,9 +56,16 @@ export function MailboxScreen({ mode }: { mode: "inbox" | "sent" }) {
         if (cancelled) return;
         if (err instanceof MailApiError && err.status === 403) {
           setRestricted(true);
+          setNeedsImap(false);
           setError(null);
+        } else if (isIncomingNotConfigured(err)) {
+          setRestricted(false);
+          setNeedsImap(true);
+          setError(null);
+          setListing(null);
         } else {
           setRestricted(false);
+          setNeedsImap(false);
           setError(err instanceof MailApiError ? err.message : "Could not load mailbox.");
         }
         setLoadedKey(requestKey);
@@ -64,10 +80,10 @@ export function MailboxScreen({ mode }: { mode: "inbox" | "sent" }) {
   const title = mode === "sent" ? "Sent" : viewingOtherFolder ? (listing?.folder.name ?? "Mailbox") : "Inbox";
   const description =
     mode === "sent"
-      ? "Messages sent from your mailbox."
+      ? "Messages in the IMAP sent folder when Spacemail inbox access is configured."
       : viewingOtherFolder
         ? "Messages in this folder."
-        : "Your received messages.";
+        : "Your received messages when Spacemail IMAP is configured.";
 
   function changePage(next: number) {
     const params = new URLSearchParams(searchParams);
@@ -106,6 +122,28 @@ export function MailboxScreen({ mode }: { mode: "inbox" | "sent" }) {
                   <Skeleton className="h-14 w-full" />
                   <Skeleton className="h-14 w-full" />
                 </div>
+              ) : needsImap ? (
+                <EmptyState
+                  icon={mode === "sent" ? Send : Inbox}
+                  title={mode === "sent" ? "Sent folder needs IMAP" : "Inbox needs IMAP"}
+                  description={
+                    mode === "sent"
+                      ? "Resend delivers outbound mail only. Inbox and Sent use Spacemail IMAP. Outbound messages you send through the app are listed under Sending history."
+                      : "Resend delivers outbound mail only and does not provide inbox access. Configure Spacemail IMAP credentials in Mailbox settings to read received messages."
+                  }
+                  action={
+                    <div className="flex flex-wrap items-center justify-center gap-2">
+                      <Button asChild>
+                        <Link to="/app/settings/">Open Mailbox settings</Link>
+                      </Button>
+                      {mode === "sent" ? (
+                        <Button asChild variant="outline">
+                          <Link to="/app/history/">View Sending history</Link>
+                        </Button>
+                      ) : null}
+                    </div>
+                  }
+                />
               ) : error ? (
                 <Card>
                   <CardContent className="text-sm text-destructive">{error}</CardContent>
@@ -116,7 +154,7 @@ export function MailboxScreen({ mode }: { mode: "inbox" | "sent" }) {
                   title={mode === "sent" ? "No sent messages" : "No messages"}
                   description={
                     mode === "sent"
-                      ? "Messages you send will appear here."
+                      ? "Messages copied to the IMAP sent folder will appear here."
                       : "This folder is empty."
                   }
                 />

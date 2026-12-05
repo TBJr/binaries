@@ -38,6 +38,9 @@ export function individualSendNote(status: StoredSendStatus, sentCopyStatus: str
     if (sentCopyStatus === "failed" || sentCopyStatus === "folder_missing") {
       return `${base} The sent-folder copy was not saved.`;
     }
+    if (sentCopyStatus === "not_configured") {
+      return `${base} No IMAP mailbox is configured, so a sent-folder copy was not saved. Open Sending history for the outbound record.`;
+    }
     return base;
   }
   if (status === "rejected") {

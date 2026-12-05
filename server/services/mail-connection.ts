@@ -28,6 +28,7 @@ export async function getMailboxStatus(db: Database): Promise<MailStatus> {
       senderEmail: null,
       testRecipients: [],
       senderName: null,
+      incomingConfigured: false,
       outgoing: { status: "not_configured", error: null },
       incoming: { status: "not_configured", error: null },
       lastCheckedAt: check?.checkedAt.toISOString() ?? null,
@@ -40,6 +41,7 @@ export async function getMailboxStatus(db: Database): Promise<MailStatus> {
     configured: true,
     provider,
     ...account,
+    incomingConfigured: loaded.config.imapConfigured,
     outgoing: {
       status: (check?.smtpStatus as ConnectionState | undefined) ?? "unknown",
       error: check?.smtpError ?? null,
