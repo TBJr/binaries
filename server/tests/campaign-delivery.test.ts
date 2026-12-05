@@ -97,10 +97,20 @@ describe("campaign delivery mapping", () => {
     expect(vi.fn(() => campaignDeliveryIdempotencyKey("abc"))()).toBe(key);
   });
 
+  it("keeps the same Resend idempotency key across worker restart retries", () => {
+    const deliveryJobId = "dj_restart_1";
+    const firstAttempt = campaignDeliveryIdempotencyKey(deliveryJobId);
+    const afterCrashRetry = campaignDeliveryIdempotencyKey(deliveryJobId);
+    expect(firstAttempt).toBe(`campaign-delivery:${deliveryJobId}`);
+    expect(afterCrashRetry).toBe(firstAttempt);
+  });
+
   it("treats delivered and send_failed as terminal for restart idempotency", () => {
     expect(TERMINAL_DELIVERY_JOB_STATUSES.has("delivered")).toBe(true);
     expect(TERMINAL_DELIVERY_JOB_STATUSES.has("send_failed")).toBe(true);
+    expect(TERMINAL_DELIVERY_JOB_STATUSES.has("simulation_completed")).toBe(true);
     expect(TERMINAL_DELIVERY_JOB_STATUSES.has("processing")).toBe(false);
+    expect(TERMINAL_DELIVERY_JOB_STATUSES.has("queued")).toBe(false);
   });
 });
 
@@ -324,7 +334,6 @@ describe("campaign mail addresses", () => {
       campaignReplyToEnv: "sales@mail.binaries.nl",
       campaignSenderEmail: "other@mail.binaries.nl",
       configFromEmail: "noreply@mail.binaries.nl",
-      configReplyToEmail: "imap@mail.binaries.nl",
     });
     expect(addresses).toEqual({
       fromEmail: "sales@mail.binaries.nl",
@@ -337,7 +346,6 @@ describe("campaign mail addresses", () => {
       resolveCampaignMailAddresses({
         campaignSenderEmail: "campaign@mail.binaries.nl",
         configFromEmail: "noreply@mail.binaries.nl",
-        configReplyToEmail: "imap@mail.binaries.nl",
       }),
     ).toEqual({
       fromEmail: "campaign@mail.binaries.nl",
@@ -347,7 +355,6 @@ describe("campaign mail addresses", () => {
     expect(
       resolveCampaignMailAddresses({
         configFromEmail: "sales@mail.binaries.nl",
-        configReplyToEmail: "imap@mail.binaries.nl",
       }),
     ).toEqual({
       fromEmail: "sales@mail.binaries.nl",

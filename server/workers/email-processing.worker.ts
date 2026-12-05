@@ -9,7 +9,10 @@ import { safeErrorLabel } from "../lib/startup-log.js";
 import { getQueueNames, loadQueueEnv } from "../queue/configuration.js";
 import {
   closeRedisConnection,
+  describeRedisTarget,
   getWorkerRedisConnection,
+  waitForRedisReady,
+  type RedisClient,
 } from "../queue/connection.js";
 import type { EmailProcessingJobData } from "../queue/job-types.js";
 import { closeQueues } from "../queue/queues.js";
@@ -24,15 +27,74 @@ import {
 } from "../services/simulation-processor.js";
 import { recordQueueEvent } from "../services/queue-events.js";
 import { updateCampaignDeliveryProgress } from "../services/queue-service.js";
-import { touchWorkerHeartbeat } from "../services/worker-heartbeat.js";
+import {
+  touchWorkerHeartbeat,
+  type WorkerHealthStatus,
+} from "../services/worker-heartbeat.js";
 
 const env = loadWorkerEnv();
 const queueEnv = loadQueueEnv();
 const { db } = createDb(env);
 
 let worker: Worker<EmailProcessingJobData> | null = null;
-let workerConnection: ReturnType<typeof getWorkerRedisConnection> | null = null;
+let workerConnection: RedisClient | null = null;
 let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
+let runtimeStatus: WorkerHealthStatus = "connecting";
+let shuttingDown = false;
+
+function sleep(ms: number) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function writeHeartbeat(status: WorkerHealthStatus) {
+  if (!workerConnection) return;
+  runtimeStatus = status;
+  await touchWorkerHeartbeat(queueEnv, workerConnection, status);
+}
+
+function safeHeartbeat(status: WorkerHealthStatus) {
+  return writeHeartbeat(status).catch((error) => {
+    console.error("[worker:email-processing] heartbeat failed", safeErrorLabel(error));
+  });
+}
+
+async function waitUntilRedisReady() {
+  let attempt = 0;
+  let delayMs = 200;
+  const redisTarget = describeRedisTarget();
+
+  while (!shuttingDown) {
+    attempt += 1;
+    if (!workerConnection || workerConnection.status === "end") {
+      if (workerConnection) {
+        workerConnection.disconnect();
+      }
+      workerConnection = getWorkerRedisConnection();
+      attachRedisLifecycle(workerConnection);
+    }
+
+    try {
+      await waitForRedisReady(workerConnection, {
+        timeoutMs: 20_000,
+        label: "worker:email-processing",
+      });
+      console.info("[worker:email-processing] redis ready", {
+        attempt,
+        target: redisTarget.target,
+      });
+      return;
+    } catch (error) {
+      console.error("[worker:email-processing] redis connecting", {
+        attempt,
+        target: redisTarget.target,
+        error: safeErrorLabel(error),
+        retryInMs: delayMs,
+      });
+      await sleep(delayMs);
+      delayMs = Math.min(delayMs * 2, 5_000);
+    }
+  }
+}
 
 async function processJob(
   deliveryJobId: string,
@@ -117,18 +179,41 @@ async function processJob(
     throw error;
   }
   await updateCampaignDeliveryProgress(db, job.campaignId);
-  await touchWorkerHeartbeat(queueEnv).catch(() => undefined);
+  await safeHeartbeat(runtimeStatus === "degraded" ? "degraded" : "ready");
 }
 
-function startWorker() {
-  workerConnection = getWorkerRedisConnection();
+function attachRedisLifecycle(connection: RedisClient) {
+  connection.on("error", (error) => {
+    if (shuttingDown || runtimeStatus === "stopped") return;
+    console.error("[worker:email-processing] redis degraded", safeErrorLabel(error));
+    void safeHeartbeat("degraded");
+  });
+
+  connection.on("close", () => {
+    if (shuttingDown || runtimeStatus === "stopped") return;
+    console.error("[worker:email-processing] redis connection closed");
+    runtimeStatus = "degraded";
+  });
+
+  connection.on("ready", () => {
+    if (shuttingDown || runtimeStatus === "stopped") return;
+    // Only promote to ready after the worker was already running and degraded.
+    // Startup readiness is marked explicitly after BullMQ Worker construction.
+    if (runtimeStatus === "degraded") {
+      console.info("[worker:email-processing] redis recovered");
+      void safeHeartbeat("ready");
+    }
+  });
+}
+
+function startQueueWorker(connection: RedisClient) {
   worker = new Worker<EmailProcessingJobData>(
     getQueueNames(queueEnv).emailProcessing,
     async (bullJob) => {
       await processJob(bullJob.data.deliveryJobId, bullJob);
     },
     {
-      connection: workerConnection,
+      connection,
       concurrency: queueEnv.QUEUE_WORKER_CONCURRENCY,
       limiter: {
         max: queueEnv.QUEUE_MAX_JOBS_PER_SECOND,
@@ -142,16 +227,36 @@ function startWorker() {
   });
 
   heartbeatTimer = setInterval(() => {
-    touchWorkerHeartbeat(queueEnv).catch((error) => {
-      console.error("[worker:email-processing] heartbeat failed", safeErrorLabel(error));
-    });
+    void safeHeartbeat(runtimeStatus === "degraded" ? "degraded" : "ready");
   }, 20_000);
-  void touchWorkerHeartbeat(queueEnv);
+}
+
+async function bootstrap() {
+  runtimeStatus = "connecting";
+  console.info("[worker:email-processing] connecting", {
+    target: describeRedisTarget().target,
+    mode: queueEnv.QUEUE_SIMULATION_ONLY ? "simulation" : "delivery",
+    namespace: queueEnv.QUEUE_NAMESPACE,
+  });
+
+  await waitUntilRedisReady();
+
+  if (shuttingDown || !workerConnection) return;
+
+  startQueueWorker(workerConnection);
+  await safeHeartbeat("ready");
+
+  console.info(
+    `[worker:email-processing] listening mode=${queueEnv.QUEUE_SIMULATION_ONLY ? "simulation" : "delivery"} namespace=${queueEnv.QUEUE_NAMESPACE} cap=${queueEnv.QUEUE_DAILY_SEND_CAP}`,
+  );
 }
 
 async function shutdown(signal: string) {
+  if (shuttingDown) return;
+  shuttingDown = true;
   console.info(`[worker:email-processing] shutting down (${signal})`);
   if (heartbeatTimer) clearInterval(heartbeatTimer);
+  await safeHeartbeat("stopped");
   await worker?.close();
   await workerConnection?.quit();
   workerConnection = null;
@@ -166,10 +271,14 @@ if (!queueEnv.QUEUE_ENABLED) {
   process.exit(1);
 }
 
-startWorker();
-console.info(
-  `[worker:email-processing] listening mode=${queueEnv.QUEUE_SIMULATION_ONLY ? "simulation" : "delivery"} namespace=${queueEnv.QUEUE_NAMESPACE} cap=${queueEnv.QUEUE_DAILY_SEND_CAP}`,
-);
+process.on("SIGINT", () => {
+  void shutdown("SIGINT");
+});
+process.on("SIGTERM", () => {
+  void shutdown("SIGTERM");
+});
 
-process.on("SIGINT", () => shutdown("SIGINT"));
-process.on("SIGTERM", () => shutdown("SIGTERM"));
+void bootstrap().catch((error) => {
+  console.error("[worker:email-processing] bootstrap failed", safeErrorLabel(error));
+  process.exit(1);
+});

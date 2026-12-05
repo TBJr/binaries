@@ -68,11 +68,13 @@ export function QueueStats({
         <StatCard
           label="Email worker"
           value={
-            worker.status === "active"
+            worker.status === "ready"
               ? "Active"
-              : worker.status === "stale"
-                ? "Stopped"
-                : "Unknown"
+              : worker.status === "connecting"
+                ? "Connecting"
+                : worker.status === "degraded"
+                  ? "Degraded"
+                  : "Stopped"
           }
           hint={
             worker.lastSeenAt

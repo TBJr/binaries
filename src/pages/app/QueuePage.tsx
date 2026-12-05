@@ -92,11 +92,13 @@ export function QueuePage() {
                       : null,
                   overview.worker
                     ? `Worker ${
-                        overview.worker.status === "active"
+                        overview.worker.status === "ready"
                           ? "active"
-                          : overview.worker.status === "stale"
-                            ? "stopped or unavailable"
-                            : "unknown"
+                          : overview.worker.status === "connecting"
+                            ? "connecting"
+                            : overview.worker.status === "degraded"
+                              ? "degraded"
+                              : "stopped or unavailable"
                       }`
                     : null,
                   campaignIdFilter ? `Campaign ${campaignIdFilter.slice(0, 8)}…` : null,

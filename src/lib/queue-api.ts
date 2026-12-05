@@ -35,7 +35,7 @@ export type DailySendUsage = {
 };
 
 export type WorkerHealth = {
-  status: "active" | "stale" | "unknown";
+  status: "connecting" | "ready" | "degraded" | "stopped";
   lastSeenAt: string | null;
 };
 
