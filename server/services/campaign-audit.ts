@@ -67,11 +67,16 @@ export async function recordCampaignEvent(
   }
 }
 
-export function serializeCampaignEvent(row: typeof campaignEvents.$inferSelect) {
+export function serializeCampaignEvent(
+  row: typeof campaignEvents.$inferSelect,
+  actor?: { actorEmail?: string | null; actorName?: string | null },
+) {
   return {
     id: row.id,
     campaignId: row.campaignId,
     actorUserId: row.actorUserId,
+    actorEmail: actor?.actorEmail ?? null,
+    actorName: actor?.actorName ?? null,
     eventType: row.eventType,
     metadata: row.metadata ?? null,
     createdAt: row.createdAt.toISOString(),

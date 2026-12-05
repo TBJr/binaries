@@ -10,6 +10,7 @@ import {
   contactLists,
   contacts,
   emailSuppressions,
+  user,
 } from "../db/schema.js";
 import { AUDIT_ACTIONS } from "../lib/audit-taxonomy.js";
 import { recordCampaignEvent, serializeCampaignEvent } from "./campaign-audit.js";
@@ -83,6 +84,7 @@ export async function createCampaign(
   db: Database,
   userId: string,
   input: { name?: string; description?: string },
+  actorUserId = userId,
 ) {
   const id = crypto.randomUUID();
   const [row] = await db
@@ -100,7 +102,7 @@ export async function createCampaign(
 
   await recordCampaignEvent(db, {
     campaignId: id,
-    actorUserId: userId,
+    actorUserId,
     eventType: "campaign_created",
   });
 
@@ -446,6 +448,7 @@ export async function refreshCampaignRecipientSnapshot(
   userId: string,
   campaignId: string,
   recipientOwnerId = userId,
+  actorUserId = userId,
 ) {
   const existing = await getCampaignById(db, userId, campaignId);
   if (!existing) return null;
@@ -480,7 +483,7 @@ export async function refreshCampaignRecipientSnapshot(
 
     await recordCampaignEvent(tx, {
       campaignId,
-      actorUserId: userId,
+      actorUserId,
       eventType: "eligibility_checked",
       metadata: { summary, context: "pre_enqueue" },
     });
@@ -504,6 +507,7 @@ export async function updateCampaign(
     revertToDraft?: boolean;
   },
   recipientOwnerId = userId,
+  actorUserId = userId,
 ) {
   const existing = await getCampaignById(db, userId, campaignId);
   if (!existing) return null;
@@ -527,7 +531,7 @@ export async function updateCampaign(
       .returning();
     await recordCampaignEvent(db, {
       campaignId,
-      actorUserId: userId,
+      actorUserId,
       eventType: "campaign_reverted_to_draft",
     });
     return row ?? null;
@@ -547,14 +551,15 @@ export async function updateCampaign(
     if (input.sourceDraftId === null) {
       patch.sourceDraftId = null;
     } else {
-      const snapshot = await snapshotDraftIntoCampaign(db, userId, input.sourceDraftId);
+      // Drafts remain personal; load from the acting user, not the shared workspace owner.
+      const snapshot = await snapshotDraftIntoCampaign(db, actorUserId, input.sourceDraftId);
       Object.assign(patch, {
         ...snapshot,
         contentRevision: (existing.contentRevision ?? 0) + 1,
       });
       await recordCampaignEvent(db, {
         campaignId,
-        actorUserId: userId,
+        actorUserId,
         eventType: "content_selected",
         metadata: { sourceDraftId: input.sourceDraftId },
       });
@@ -568,7 +573,7 @@ export async function updateCampaign(
     await replaceRecipientSources(db, campaignId, contactIds, contactListIds);
     await recordCampaignEvent(db, {
       campaignId,
-      actorUserId: userId,
+      actorUserId,
       eventType: "recipients_updated",
       metadata: {
         contactCount: contactIds.length,
@@ -583,7 +588,7 @@ export async function updateCampaign(
     if (input.scheduledAt) {
       await recordCampaignEvent(db, {
         campaignId,
-        actorUserId: userId,
+        actorUserId,
         eventType: "schedule_configured",
         metadata: {
           scheduledAt: input.scheduledAt,
@@ -604,7 +609,7 @@ export async function updateCampaign(
   if (row) {
     await recordCampaignEvent(db, {
       campaignId,
-      actorUserId: userId,
+      actorUserId,
       eventType: "campaign_updated",
     });
   }
@@ -612,7 +617,12 @@ export async function updateCampaign(
   return row ?? null;
 }
 
-export async function deleteCampaign(db: Database, userId: string, campaignId: string) {
+export async function deleteCampaign(
+  db: Database,
+  userId: string,
+  campaignId: string,
+  actorUserId = userId,
+) {
   const existing = await getCampaignById(db, userId, campaignId);
   if (!existing) return null;
   if (existing.status !== "draft") {
@@ -631,7 +641,7 @@ export async function deleteCampaign(db: Database, userId: string, campaignId: s
       category: "CAMPAIGN",
       eventType: "campaign",
       result: "success",
-      actorUserId: userId,
+      actorUserId,
       resourceType: "campaign",
       resourceId: campaignId,
       metadata: { name: existing.name },
@@ -643,7 +653,12 @@ export async function deleteCampaign(db: Database, userId: string, campaignId: s
   return row ?? null;
 }
 
-export async function duplicateCampaign(db: Database, userId: string, campaignId: string) {
+export async function duplicateCampaign(
+  db: Database,
+  userId: string,
+  campaignId: string,
+  actorUserId = userId,
+) {
   const existing = await getCampaignById(db, userId, campaignId);
   if (!existing) return null;
 
@@ -689,7 +704,7 @@ export async function duplicateCampaign(db: Database, userId: string, campaignId
 
     await recordCampaignEvent(tx, {
       campaignId: newId,
-      actorUserId: userId,
+      actorUserId,
       eventType: "campaign_duplicated",
       metadata: { sourceCampaignId: campaignId },
     });
@@ -698,7 +713,12 @@ export async function duplicateCampaign(db: Database, userId: string, campaignId
   });
 }
 
-export async function cancelCampaign(db: Database, userId: string, campaignId: string) {
+export async function cancelCampaign(
+  db: Database,
+  userId: string,
+  campaignId: string,
+  actorUserId = userId,
+) {
   const existing = await getCampaignById(db, userId, campaignId);
   if (!existing) return null;
   if (!CAMPAIGN_CANCELLABLE_STATUSES.includes(existing.status as CampaignStatus)) {
@@ -718,7 +738,7 @@ export async function cancelCampaign(db: Database, userId: string, campaignId: s
   if (row) {
     await recordCampaignEvent(db, {
       campaignId,
-      actorUserId: userId,
+      actorUserId,
       eventType: "campaign_cancelled",
     });
   }
@@ -741,6 +761,7 @@ export async function prepareCampaign(
   campaignId: string,
   options: { markReady: boolean },
   recipientOwnerId = userId,
+  actorUserId = userId,
 ) {
   const existing = await getCampaignById(db, userId, campaignId);
   if (!existing) return null;
@@ -816,7 +837,7 @@ export async function prepareCampaign(
 
     await recordCampaignEvent(tx, {
       campaignId,
-      actorUserId: userId,
+      actorUserId,
       eventType: "eligibility_checked",
       metadata: { summary },
     });
@@ -824,14 +845,14 @@ export async function prepareCampaign(
     if (options.markReady) {
       await recordCampaignEvent(tx, {
         campaignId,
-        actorUserId: userId,
+        actorUserId,
         eventType: "campaign_marked_ready",
         metadata: { eligible: summary.eligible },
       });
     } else {
       await recordCampaignEvent(tx, {
         campaignId,
-        actorUserId: userId,
+        actorUserId,
         eventType: "campaign_prepared",
         metadata: { eligible: summary.eligible },
       });
@@ -901,18 +922,34 @@ export async function validateCampaign(
   };
 }
 
+async function loadCampaignEventsWithActors(db: Database, campaignId: string, limit: number) {
+  const rows = await db
+    .select({
+      event: campaignEvents,
+      actorEmail: user.email,
+      actorName: user.name,
+    })
+    .from(campaignEvents)
+    .leftJoin(user, eq(user.id, campaignEvents.actorUserId))
+    .where(eq(campaignEvents.campaignId, campaignId))
+    .orderBy(desc(campaignEvents.createdAt))
+    .limit(limit);
+
+  return rows.map((row) =>
+    serializeCampaignEvent(row.event, {
+      actorEmail: row.actorEmail,
+      actorName: row.actorName,
+    }),
+  );
+}
+
 export async function getCampaignDetail(db: Database, userId: string, campaignId: string) {
   const campaign = await getCampaignById(db, userId, campaignId);
   if (!campaign) return null;
 
   const [sources, events, recipientRows] = await Promise.all([
     getRecipientSources(db, campaignId),
-    db
-      .select()
-      .from(campaignEvents)
-      .where(eq(campaignEvents.campaignId, campaignId))
-      .orderBy(desc(campaignEvents.createdAt))
-      .limit(50),
+    loadCampaignEventsWithActors(db, campaignId, 50),
     db
       .select({
         eligibilityStatus: campaignRecipients.eligibilityStatus,
@@ -931,7 +968,7 @@ export async function getCampaignDetail(db: Database, userId: string, campaignId
   return {
     campaign: serializeCampaign(campaign),
     recipientSources: sources.map(serializeRecipientSource),
-    events: events.map(serializeCampaignEvent),
+    events,
     snapshotEligibleCount: snapshotSummary.eligible ?? campaign.eligibleRecipientCount,
   };
 }
@@ -940,12 +977,5 @@ export async function listCampaignEvents(db: Database, userId: string, campaignI
   const campaign = await getCampaignById(db, userId, campaignId);
   if (!campaign) return null;
 
-  const events = await db
-    .select()
-    .from(campaignEvents)
-    .where(eq(campaignEvents.campaignId, campaignId))
-    .orderBy(desc(campaignEvents.createdAt))
-    .limit(100);
-
-  return events.map(serializeCampaignEvent);
+  return loadCampaignEventsWithActors(db, campaignId, 100);
 }

@@ -3,8 +3,9 @@ import type { Hono } from "hono";
 import { createLiveDb } from "../db/index.js";
 import { loadEnv } from "../env.js";
 import { validationError } from "../lib/http-errors.js";
-import { canViewAllRecipients, isSuperAdminRole, resolveRecipientOwnerId } from "../lib/org-workspace.js";
+import { canViewAllRecipients, resolveRecipientOwnerId } from "../lib/org-workspace.js";
 import { getSessionUser } from "../lib/session.js";
+import { userHasPermission } from "../services/access-control.js";
 import {
   BulkMatchAllTooLargeError,
   bulkDeleteByFilter,
@@ -38,6 +39,10 @@ import {
 const env = loadEnv();
 const db = createLiveDb(env);
 
+async function canManageContacts(account: { id: string; role?: string | null }) {
+  return userHasPermission(db, account, "contacts.update");
+}
+
 export function registerContactRoutes(app: Hono) {
   app.get("/api/contacts/stats", async (c) => {
     const user = await getSessionUser(c.req.raw.headers);
@@ -51,8 +56,11 @@ export function registerContactRoutes(app: Hono) {
   app.get("/api/contacts/ids", async (c) => {
     const user = await getSessionUser(c.req.raw.headers);
     if (!user) return c.json({ error: "Unauthorized" }, 401);
-    if (!isSuperAdminRole(user.role)) {
-      return c.json({ error: "Only super admins can select contacts for bulk actions." }, 403);
+    const canBulk =
+      (await userHasPermission(db, user, "contacts.update")) ||
+      (await userHasPermission(db, user, "contacts.delete"));
+    if (!canBulk) {
+      return c.json({ error: "You do not have permission to select contacts for bulk actions." }, 403);
     }
     const ownerId = resolveRecipientOwnerId(user);
     const viewOwnerId = c.req.query("scope") === "all" && canViewAllRecipients(user.role) ? null : ownerId;
@@ -74,6 +82,7 @@ export function registerContactRoutes(app: Hono) {
     if (!user) return c.json({ error: "Unauthorized" }, 401);
     const ownerId = resolveRecipientOwnerId(user);
     const viewOwnerId = c.req.query("scope") === "all" && canViewAllRecipients(user.role) ? null : ownerId;
+    const canManage = await canManageContacts(user);
 
     const parsed = listContactsQuerySchema.safeParse({
       page: c.req.query("page"),
@@ -85,7 +94,7 @@ export function registerContactRoutes(app: Hono) {
     });
     if (!parsed.success) return c.json(validationError(parsed.error), 400);
 
-    const result = await listContacts(db, viewOwnerId, parsed.data, ownerId, isSuperAdminRole(user.role));
+    const result = await listContacts(db, viewOwnerId, parsed.data, ownerId, canManage);
     return c.json(result);
   });
 
@@ -93,6 +102,7 @@ export function registerContactRoutes(app: Hono) {
     const user = await getSessionUser(c.req.raw.headers);
     if (!user) return c.json({ error: "Unauthorized" }, 401);
     const ownerId = resolveRecipientOwnerId(user);
+    const canManage = await canManageContacts(user);
 
     const body = await c.req.json().catch(() => null);
     const parsed = createContactSchema.safeParse(body);
@@ -100,7 +110,7 @@ export function registerContactRoutes(app: Hono) {
 
     try {
       const row = await createContact(db, ownerId, parsed.data, user.id);
-      return c.json({ contact: serializeContact(row, { canManage: isSuperAdminRole(user.role), canAddToList: true }) }, 201);
+      return c.json({ contact: serializeContact(row, { canManage, canAddToList: true }) }, 201);
     } catch (error) {
       if (error instanceof Error) {
         if (error.message === "DUPLICATE_EMAIL") {
@@ -115,7 +125,7 @@ export function registerContactRoutes(app: Hono) {
     const user = await getSessionUser(c.req.raw.headers);
     if (!user) return c.json({ error: "Unauthorized" }, 401);
     const ownerId = resolveRecipientOwnerId(user);
-    const viewOwnerId = isSuperAdminRole(user.role) ? null : ownerId;
+    const viewOwnerId = canViewAllRecipients(user.role) ? null : ownerId;
 
     const body = await c.req.json().catch(() => null);
     const parsed = bulkContactActionSchema.safeParse(body);
@@ -125,7 +135,7 @@ export function registerContactRoutes(app: Hono) {
       if (isBulkMatchAll(parsed.data)) {
         const result = await bulkUnsubscribeByFilter(
           db,
-          parsed.data.scope === "all" && isSuperAdminRole(user.role) ? null : viewOwnerId,
+          parsed.data.scope === "all" && canViewAllRecipients(user.role) ? null : viewOwnerId,
           parsed.data,
           user.id,
         );
@@ -145,7 +155,7 @@ export function registerContactRoutes(app: Hono) {
     const user = await getSessionUser(c.req.raw.headers);
     if (!user) return c.json({ error: "Unauthorized" }, 401);
     const ownerId = resolveRecipientOwnerId(user);
-    const viewOwnerId = isSuperAdminRole(user.role) ? null : ownerId;
+    const viewOwnerId = canViewAllRecipients(user.role) ? null : ownerId;
 
     const body = await c.req.json().catch(() => null);
     const parsed = bulkContactActionSchema.safeParse(body);
@@ -155,7 +165,7 @@ export function registerContactRoutes(app: Hono) {
       if (isBulkMatchAll(parsed.data)) {
         const result = await bulkSubscribeByFilter(
           db,
-          parsed.data.scope === "all" && isSuperAdminRole(user.role) ? null : viewOwnerId,
+          parsed.data.scope === "all" && canViewAllRecipients(user.role) ? null : viewOwnerId,
           parsed.data,
           user.id,
         );
@@ -175,7 +185,7 @@ export function registerContactRoutes(app: Hono) {
     const user = await getSessionUser(c.req.raw.headers);
     if (!user) return c.json({ error: "Unauthorized" }, 401);
     const ownerId = resolveRecipientOwnerId(user);
-    const viewOwnerId = isSuperAdminRole(user.role) ? null : ownerId;
+    const viewOwnerId = canViewAllRecipients(user.role) ? null : ownerId;
 
     const body = await c.req.json().catch(() => null);
     const parsed = bulkContactActionSchema.safeParse(body);
@@ -185,7 +195,7 @@ export function registerContactRoutes(app: Hono) {
       if (isBulkMatchAll(parsed.data)) {
         const result = await bulkDeleteByFilter(
           db,
-          parsed.data.scope === "all" && isSuperAdminRole(user.role) ? null : viewOwnerId,
+          parsed.data.scope === "all" && canViewAllRecipients(user.role) ? null : viewOwnerId,
           parsed.data,
           user.id,
         );
@@ -205,6 +215,7 @@ export function registerContactRoutes(app: Hono) {
     const user = await getSessionUser(c.req.raw.headers);
     if (!user) return c.json({ error: "Unauthorized" }, 401);
     const ownerId = resolveRecipientOwnerId(user);
+    const canManage = await canManageContacts(user);
 
     const params = contactIdParamSchema.safeParse({ id: c.req.param("id") });
     if (!params.success) return c.json({ error: "Contact not found" }, 404);
@@ -212,13 +223,14 @@ export function registerContactRoutes(app: Hono) {
     const viewOwnerId = canViewAllRecipients(user.role) ? null : ownerId;
     const row = await getContactById(db, viewOwnerId, params.data.id);
     if (!row) return c.json({ error: "Contact not found" }, 404);
-    return c.json({ contact: serializeContact(row, { canManage: isSuperAdminRole(user.role) }) });
+    return c.json({ contact: serializeContact(row, { canManage }) });
   });
 
   app.patch("/api/contacts/:id", async (c) => {
     const user = await getSessionUser(c.req.raw.headers);
     if (!user) return c.json({ error: "Unauthorized" }, 401);
     const ownerId = resolveRecipientOwnerId(user);
+    const canManage = await canManageContacts(user);
 
     const params = contactIdParamSchema.safeParse({ id: c.req.param("id") });
     if (!params.success) return c.json({ error: "Contact not found" }, 404);
@@ -228,16 +240,10 @@ export function registerContactRoutes(app: Hono) {
     if (!parsed.success) return c.json(validationError(parsed.error), 400);
 
     try {
-      const row = await updateContact(
-        db,
-        isSuperAdminRole(user.role) ? null : ownerId,
-        params.data.id,
-        parsed.data,
-        user.id,
-      );
+      const row = await updateContact(db, ownerId, params.data.id, parsed.data, user.id);
       if (!row) return c.json({ error: "Contact not found" }, 404);
       return c.json({
-        contact: serializeContact(row, { canManage: isSuperAdminRole(user.role), canAddToList: true }),
+        contact: serializeContact(row, { canManage, canAddToList: true }),
       });
     } catch (error) {
       if (error instanceof Error) {
@@ -257,7 +263,7 @@ export function registerContactRoutes(app: Hono) {
     const params = contactIdParamSchema.safeParse({ id: c.req.param("id") });
     if (!params.success) return c.json({ error: "Contact not found" }, 404);
 
-    const deleted = await deleteContact(db, isSuperAdminRole(user.role) ? null : ownerId, params.data.id, user.id);
+    const deleted = await deleteContact(db, ownerId, params.data.id, user.id);
     if (!deleted) return c.json({ error: "Contact not found" }, 404);
     return c.json({ ok: true });
   });
@@ -266,14 +272,15 @@ export function registerContactRoutes(app: Hono) {
     const user = await getSessionUser(c.req.raw.headers);
     if (!user) return c.json({ error: "Unauthorized" }, 401);
     const ownerId = resolveRecipientOwnerId(user);
+    const canManage = await canManageContacts(user);
 
     const params = contactIdParamSchema.safeParse({ id: c.req.param("id") });
     if (!params.success) return c.json({ error: "Contact not found" }, 404);
 
-    const row = await unsubscribeContact(db, isSuperAdminRole(user.role) ? null : ownerId, params.data.id, user.id);
+    const row = await unsubscribeContact(db, ownerId, params.data.id, user.id);
     if (!row) return c.json({ error: "Contact not found" }, 404);
     return c.json({
-      contact: serializeContact(row, { canManage: isSuperAdminRole(user.role), canAddToList: true }),
+      contact: serializeContact(row, { canManage, canAddToList: true }),
     });
   });
 
@@ -281,16 +288,12 @@ export function registerContactRoutes(app: Hono) {
     const user = await getSessionUser(c.req.raw.headers);
     if (!user) return c.json({ error: "Unauthorized" }, 401);
     const ownerId = resolveRecipientOwnerId(user);
+    const canManage = await canManageContacts(user);
 
     const params = contactIdParamSchema.safeParse({ id: c.req.param("id") });
     if (!params.success) return c.json({ error: "Contact not found" }, 404);
 
-    const result = await subscribeContact(
-      db,
-      isSuperAdminRole(user.role) ? null : ownerId,
-      params.data.id,
-      user.id,
-    );
+    const result = await subscribeContact(db, ownerId, params.data.id, user.id);
     if (!result.contact) return c.json({ error: "Contact not found" }, 404);
     if (result.skipped === "suppressed") {
       return c.json(
@@ -298,7 +301,7 @@ export function registerContactRoutes(app: Hono) {
           error: "This contact is on the suppression list and cannot be subscribed.",
           skipped: "suppressed",
           contact: serializeContact(result.contact, {
-            canManage: isSuperAdminRole(user.role),
+            canManage,
             canAddToList: true,
           }),
         },
@@ -307,7 +310,7 @@ export function registerContactRoutes(app: Hono) {
     }
     return c.json({
       contact: serializeContact(result.contact, {
-        canManage: isSuperAdminRole(user.role),
+        canManage,
         canAddToList: true,
       }),
       changed: result.changed,

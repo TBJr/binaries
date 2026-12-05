@@ -1,10 +1,9 @@
-import { eq } from "drizzle-orm";
-
-import { parseRoleKeys } from "../auth/permissions.js";
 import type { Database } from "../db/index.js";
 import { user } from "../db/schema.js";
 
-/** Stable system user that owns the shared super-admin recipient pool. */
+import { parseRoleKeys } from "../auth/permissions.js";
+
+/** Stable system user that owns the shared organization data pool. */
 export const ORG_WORKSPACE_USER_ID = "org_workspace";
 export const ORG_WORKSPACE_EMAIL = "workspace@system.local";
 export const ORG_WORKSPACE_NAME = "Organization workspace";
@@ -24,21 +23,35 @@ export function canDeleteSystemData(role?: string | null) {
   return isSuperAdminRole(role);
 }
 
-/** Resolve which user id owns contacts/lists/suppressions for this actor. */
-export function resolveRecipientOwnerId(actor: { id: string; role?: string | null }): string {
-  return isSuperAdminRole(actor.role) ? ORG_WORKSPACE_USER_ID : actor.id;
+/**
+ * Resolve which user id owns contacts/lists/suppressions for this actor.
+ * All signed-in accounts share the organization workspace pool.
+ */
+export function resolveRecipientOwnerId(_actor?: { id: string; role?: string | null }): string {
+  return ORG_WORKSPACE_USER_ID;
 }
 
-/** Worker/async path: look up the account role, then resolve the recipient owner. */
-export async function resolveRecipientOwnerIdForUserId(db: Database, userId: string): Promise<string> {
+/** Resolve which user id owns campaigns and campaign queue jobs. */
+export function resolveCampaignOwnerId(_actor?: { id: string; role?: string | null }): string {
+  return ORG_WORKSPACE_USER_ID;
+}
+
+/** Worker/async path: shared workspace owns recipients for every account. */
+export async function resolveRecipientOwnerIdForUserId(
+  _db: Database,
+  userId: string,
+): Promise<string> {
   if (userId === ORG_WORKSPACE_USER_ID) return ORG_WORKSPACE_USER_ID;
-  const [row] = await db
-    .select({ id: user.id, role: user.role })
-    .from(user)
-    .where(eq(user.id, userId))
-    .limit(1);
-  if (!row) return userId;
-  return resolveRecipientOwnerId(row);
+  return ORG_WORKSPACE_USER_ID;
+}
+
+/** Worker/async path: shared workspace owns campaigns for every account. */
+export async function resolveCampaignOwnerIdForUserId(
+  _db: Database,
+  userId: string,
+): Promise<string> {
+  if (userId === ORG_WORKSPACE_USER_ID) return ORG_WORKSPACE_USER_ID;
+  return ORG_WORKSPACE_USER_ID;
 }
 
 export async function ensureOrgWorkspaceUser(db: Database) {

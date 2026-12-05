@@ -22,7 +22,7 @@ import { withDatabaseDeadline } from "./lib/database-deadline.js";
 import { auditRequestContextFromHeaders } from "./lib/request-context.js";
 import { consumeColdStartRequestFlag, logApiRequest, logStartup, safeErrorLabel } from "./lib/startup-log.js";
 import { getSessionUser } from "./lib/session.js";
-import { canDeleteSystemData, isSuperAdminRole } from "./lib/org-workspace.js";
+import { isSuperAdminRole } from "./lib/org-workspace.js";
 import { getAppFeatureSettings } from "./services/app-feature-settings.js";
 import { publicRegistrationSchema } from "./validation/admin-users.js";
 import { claimSignupCode, releaseSignupCodeClaim } from "./services/signup-codes.js";
@@ -60,38 +60,9 @@ export type CreateAppOptions = {
   seedAccess?: boolean;
 };
 
-function isDeleteOperation(path: string, method: string) {
-  const normalized = (path.split("?")[0] ?? path).replace(/\/+$/, "") || "/";
-  return (
-    method === "DELETE" ||
-    (method === "POST" &&
-      (normalized === "/api/contacts/bulk/delete" || normalized.endsWith("/contacts/remove")))
-  );
-}
-
 function isAddToRecipientList(path: string, method: string) {
   const normalized = (path.split("?")[0] ?? path).replace(/\/+$/, "") || "/";
   return method === "POST" && /^\/api\/contact-lists\/[^/]+\/contacts$/.test(normalized);
-}
-
-function isRestrictedRecipientMutation(path: string, method: string) {
-  const normalized = (path.split("?")[0] ?? path).replace(/\/+$/, "") || "/";
-  const isRecipientRoute =
-    normalized === "/api/contacts" ||
-    normalized.startsWith("/api/contacts/") ||
-    normalized === "/api/contact-lists" ||
-    normalized.startsWith("/api/contact-lists/") ||
-    normalized === "/api/suppressions" ||
-    normalized.startsWith("/api/suppressions/");
-  if (!isRecipientRoute || ["GET", "HEAD", "OPTIONS"].includes(method)) return false;
-
-  return !(
-    (method === "POST" &&
-      (normalized === "/api/contacts" ||
-        normalized === "/api/contacts/import" ||
-        normalized === "/api/contacts/import/preview")) ||
-    isAddToRecipientList(normalized, method)
-  );
 }
 
 function featureForApiPath(path: string, method: string) {
@@ -182,15 +153,6 @@ export function createSendStackApp(env: ServerEnv, options: CreateAppOptions = {
             return c.json({ error: "Creating contact lists is currently disabled." }, 403);
           }
         }
-      }
-      if (isDeleteOperation(c.req.path, c.req.method)) {
-        if (!account) return c.json({ error: "Unauthorized" }, 401);
-        if (!canDeleteSystemData(account.role)) {
-          return c.json({ error: "Only super admins can delete system data." }, 403);
-        }
-      }
-      if (account && !isSuperAdminRole(account.role) && isRestrictedRecipientMutation(c.req.path, c.req.method)) {
-        return c.json({ error: "Only super admins can edit or remove recipients and lists." }, 403);
       }
       if (account) {
         const signedIn = account;

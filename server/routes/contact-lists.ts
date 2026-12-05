@@ -6,8 +6,9 @@ import { loadEnv } from "../env.js";
 import { AUDIT_ACTIONS } from "../lib/audit-taxonomy.js";
 import { validationError } from "../lib/http-errors.js";
 import { clientIpFromRequest, userAgentFromRequest } from "../lib/request-context.js";
-import { canViewAllRecipients, isSuperAdminRole, resolveRecipientOwnerId } from "../lib/org-workspace.js";
+import { canViewAllRecipients, resolveRecipientOwnerId } from "../lib/org-workspace.js";
 import { getSessionUser } from "../lib/session.js";
+import { userHasPermission } from "../services/access-control.js";
 import { recordAuditEvent } from "../services/audit-log.js";
 import { BulkMatchAllTooLargeError, serializeContact } from "../services/contacts.js";
 import {
@@ -36,16 +37,25 @@ const db = createLiveDb(env);
 
 const listIdParamSchema = z.object({ id: z.string().uuid() });
 
+async function canManageLists(account: { id: string; role?: string | null }) {
+  return userHasPermission(db, account, "lists.update");
+}
+
+async function canManageContacts(account: { id: string; role?: string | null }) {
+  return userHasPermission(db, account, "contacts.update");
+}
+
 export function registerContactListRoutes(app: Hono) {
   app.get("/api/contact-lists", async (c) => {
     const user = await getSessionUser(c.req.raw.headers);
     if (!user) return c.json({ error: "Unauthorized" }, 401);
     const ownerId = resolveRecipientOwnerId(user);
+    const canManage = await canManageLists(user);
     const lists = await listContactLists(
       db,
       canViewAllRecipients(user.role) ? null : ownerId,
       ownerId,
-      isSuperAdminRole(user.role),
+      canManage,
     );
     return c.json({ lists });
   });
@@ -62,7 +72,7 @@ export function registerContactListRoutes(app: Hono) {
       const ownerId = resolveRecipientOwnerId(user);
       const row = await createContactList(db, ownerId, parsed.data, user.id);
       if (!row) return c.json({ error: "Could not create list" }, 500);
-      return c.json({ list: serializeContactList(row, 0) }, 201);
+      return c.json({ list: serializeContactList(row, 0, true, true) }, 201);
     } catch (error) {
       if (error instanceof Error && error.message === "DUPLICATE_NAME") {
         return c.json({ error: "A list with this name already exists" }, 409);
@@ -80,12 +90,15 @@ export function registerContactListRoutes(app: Hono) {
 
     const ownerId = resolveRecipientOwnerId(user);
     const canViewAll = canViewAllRecipients(user.role);
+    const canManage = await canManageLists(user);
     const row = await getContactListById(db, canViewAll ? null : ownerId, params.data.id);
     if (!row) return c.json({ error: "List not found" }, 404);
 
     const detail = await listContactsInList(db, canViewAll ? null : ownerId, params.data.id, 1, 1);
     const memberCount = detail?.pagination.total ?? 0;
-    return c.json({ list: serializeContactList(row, memberCount, isSuperAdminRole(user.role), row.userId === ownerId) });
+    return c.json({
+      list: serializeContactList(row, memberCount, canManage, row.userId === ownerId),
+    });
   });
 
   app.patch("/api/contact-lists/:id", async (c) => {
@@ -101,7 +114,7 @@ export function registerContactListRoutes(app: Hono) {
 
     try {
       const ownerId = resolveRecipientOwnerId(user);
-      const updated = await updateContactList(db, isSuperAdminRole(user.role) ? null : ownerId, params.data.id, parsed.data, user.id);
+      const updated = await updateContactList(db, ownerId, params.data.id, parsed.data, user.id);
       if (!updated) return c.json({ error: "List not found" }, 404);
       if (updated.previousIsTestList !== updated.row.isTestList) {
         await recordAuditEvent(db, {
@@ -141,7 +154,7 @@ export function registerContactListRoutes(app: Hono) {
     if (!params.success) return c.json({ error: "List not found" }, 404);
 
     const ownerId = resolveRecipientOwnerId(user);
-    const deleted = await deleteContactList(db, isSuperAdminRole(user.role) ? null : ownerId, params.data.id, user.id);
+    const deleted = await deleteContactList(db, ownerId, params.data.id, user.id);
     if (!deleted) return c.json({ error: "List not found" }, 404);
     return c.json({ ok: true });
   });
@@ -156,6 +169,8 @@ export function registerContactListRoutes(app: Hono) {
     const page = Number(c.req.query("page") ?? "1");
     const limit = Number(c.req.query("limit") ?? "25");
     const ownerId = resolveRecipientOwnerId(user);
+    const canManageList = await canManageLists(user);
+    const canManageContact = await canManageContacts(user);
     const result = await listContactsInList(
       db,
       canViewAllRecipients(user.role) ? null : ownerId,
@@ -166,9 +181,17 @@ export function registerContactListRoutes(app: Hono) {
     if (!result) return c.json({ error: "List not found" }, 404);
 
     return c.json({
-      list: serializeContactList(result.list, result.pagination.total, isSuperAdminRole(user.role), result.list.userId === ownerId),
+      list: serializeContactList(
+        result.list,
+        result.pagination.total,
+        canManageList,
+        result.list.userId === ownerId,
+      ),
       contacts: result.contacts.map((row) =>
-        serializeContact(row, { canManage: isSuperAdminRole(user.role), canAddToList: result.list.userId === ownerId }),
+        serializeContact(row, {
+          canManage: canManageContact,
+          canAddToList: result.list.userId === ownerId,
+        }),
       ),
       pagination: result.pagination,
     });
@@ -217,7 +240,7 @@ export function registerContactListRoutes(app: Hono) {
     }
 
     const ownerId = resolveRecipientOwnerId(user);
-    const removed = await removeContactFromList(db, isSuperAdminRole(user.role) ? null : ownerId, listId, contactId);
+    const removed = await removeContactFromList(db, ownerId, listId, contactId);
     if (!removed) return c.json({ error: "Not found" }, 404);
     return c.json({ ok: true });
   });
@@ -234,12 +257,7 @@ export function registerContactListRoutes(app: Hono) {
     if (!parsed.success) return c.json(validationError(parsed.error), 400);
 
     const ownerId = resolveRecipientOwnerId(user);
-    const result = await removeContactsFromList(
-      db,
-      isSuperAdminRole(user.role) ? null : ownerId,
-      params.data.id,
-      parsed.data.contactIds,
-    );
+    const result = await removeContactsFromList(db, ownerId, params.data.id, parsed.data.contactIds);
     if (!result) return c.json({ error: "List not found" }, 404);
     return c.json(result);
   });

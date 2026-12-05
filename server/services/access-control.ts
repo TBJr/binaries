@@ -11,25 +11,7 @@ import {
 } from "../auth/permissions.js";
 import type { Database } from "../db/index.js";
 import { appPermissions, appRolePermissions, appRoles, appUserRoles, user } from "../db/schema.js";
-import { canDeleteSystemData, ensureOrgWorkspaceUser } from "../lib/org-workspace.js";
-
-const DELETE_PERMISSION_KEYS = [
-  "users.delete",
-  "roles.delete",
-  "drafts.delete",
-  "templates.delete",
-  "contacts.delete",
-  "lists.delete",
-  "campaigns.delete",
-] as const satisfies readonly PermissionKey[];
-
-const NON_SUPER_ADMIN_RECIPIENT_RESTRICTIONS = [
-  ...DELETE_PERMISSION_KEYS,
-  "contacts.update",
-  "contacts.export",
-  "lists.create",
-  "lists.update",
-] as const satisfies readonly PermissionKey[];
+import { ensureOrgWorkspaceUser } from "../lib/org-workspace.js";
 
 export async function seedAccessControl(db: Database) {
   await ensureOrgWorkspaceUser(db);
@@ -125,13 +107,6 @@ export async function permissionsForUser(
     }
   }
 
-  if (!canDeleteSystemData([...keys].join(","))) {
-    for (const permission of NON_SUPER_ADMIN_RECIPIENT_RESTRICTIONS) permissions.delete(permission);
-    permissions.add("contacts.read");
-    permissions.add("contacts.create");
-    permissions.add("contacts.import");
-    permissions.add("lists.read");
-  }
   return permissions;
 }
 

@@ -284,14 +284,22 @@ export function CampaignDetailsPage() {
                   <p className="text-sm text-muted-foreground">No events recorded yet.</p>
                 ) : (
                   <ul className="space-y-2 text-sm">
-                    {events.map((event) => (
-                      <li key={event.id} className="flex flex-wrap justify-between gap-2 border-b pb-2">
-                        <span>{event.eventType}</span>
-                        <span className="text-muted-foreground">
-                          {new Date(event.createdAt).toLocaleString()}
-                        </span>
-                      </li>
-                    ))}
+                    {events.map((event) => {
+                      const actorLabel = event.actorName || event.actorEmail || event.actorUserId;
+                      return (
+                        <li key={event.id} className="flex flex-wrap justify-between gap-2 border-b pb-2">
+                          <span>
+                            {event.eventType}
+                            {actorLabel ? (
+                              <span className="text-muted-foreground"> · {actorLabel}</span>
+                            ) : null}
+                          </span>
+                          <span className="text-muted-foreground">
+                            {new Date(event.createdAt).toLocaleString()}
+                          </span>
+                        </li>
+                      );
+                    })}
                   </ul>
                 )}
               </CardContent>

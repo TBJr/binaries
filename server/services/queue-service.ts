@@ -200,6 +200,7 @@ export async function enqueueCampaignForSimulation(
   db: Database,
   userId: string,
   campaignId: string,
+  actorUserId = userId,
 ) {
   if (!isQueueEnabled()) {
     throw new Error("QUEUE_DISABLED");
@@ -243,7 +244,13 @@ export async function enqueueCampaignForSimulation(
   }
 
   const recipientOwnerId = await resolveRecipientOwnerIdForUserId(db, userId);
-  const summary = await refreshCampaignRecipientSnapshot(db, userId, campaignId, recipientOwnerId);
+  const summary = await refreshCampaignRecipientSnapshot(
+    db,
+    userId,
+    campaignId,
+    recipientOwnerId,
+    actorUserId,
+  );
   if (!summary) return null;
   const eligibleRecipientRows = await db
     .select()
@@ -297,7 +304,7 @@ export async function enqueueCampaignForSimulation(
 
     await recordCampaignEvent(tx, {
       campaignId,
-      actorUserId: userId,
+      actorUserId,
       eventType: "campaign_updated",
       metadata: {
         action: env.QUEUE_SIMULATION_ONLY ? "enqueue_simulation" : "enqueue_delivery",
@@ -308,7 +315,7 @@ export async function enqueueCampaignForSimulation(
 
     await recordQueueEvent(tx, {
       campaignId,
-      actorUserId: userId,
+      actorUserId,
       eventType: "campaign_enqueued",
       metadata: {
         generation: nextGeneration,
@@ -462,7 +469,12 @@ export async function updateCampaignDeliveryProgress(db: Database, campaignId: s
   }
 }
 
-export async function pauseCampaignQueue(db: Database, userId: string, campaignId: string) {
+export async function pauseCampaignQueue(
+  db: Database,
+  userId: string,
+  campaignId: string,
+  actorUserId = userId,
+) {
   const campaign = await getCampaignById(db, userId, campaignId);
   if (!campaign) return null;
   if (!["queued", "processing", "sending"].includes(campaign.status)) {
@@ -482,14 +494,19 @@ export async function pauseCampaignQueue(db: Database, userId: string, campaignI
 
   await recordQueueEvent(db, {
     campaignId,
-    actorUserId: userId,
+    actorUserId,
     eventType: "campaign_paused",
   });
 
   return row ?? null;
 }
 
-export async function resumeCampaignQueue(db: Database, userId: string, campaignId: string) {
+export async function resumeCampaignQueue(
+  db: Database,
+  userId: string,
+  campaignId: string,
+  actorUserId = userId,
+) {
   const campaign = await getCampaignById(db, userId, campaignId);
   if (!campaign) return null;
   if (campaign.status !== "paused") {
@@ -544,7 +561,7 @@ export async function resumeCampaignQueue(db: Database, userId: string, campaign
 
   await recordQueueEvent(db, {
     campaignId,
-    actorUserId: userId,
+    actorUserId,
     eventType: "campaign_resumed",
     metadata: { queueGeneration: nextGeneration },
   });
@@ -561,7 +578,12 @@ export async function resumeCampaignQueue(db: Database, userId: string, campaign
   return row ?? null;
 }
 
-export async function cancelCampaignQueue(db: Database, userId: string, campaignId: string) {
+export async function cancelCampaignQueue(
+  db: Database,
+  userId: string,
+  campaignId: string,
+  actorUserId = userId,
+) {
   const campaign = await getCampaignById(db, userId, campaignId);
   if (!campaign) return null;
 
@@ -593,21 +615,26 @@ export async function cancelCampaignQueue(db: Database, userId: string, campaign
 
   await recordCampaignEvent(db, {
     campaignId,
-    actorUserId: userId,
+    actorUserId,
     eventType: "campaign_cancelled",
     metadata: { source: "queue_cancel" },
   });
 
   await recordQueueEvent(db, {
     campaignId,
-    actorUserId: userId,
+    actorUserId,
     eventType: "campaign_queue_cancelled",
   });
 
   return row ?? null;
 }
 
-export async function retryDeliveryJob(db: Database, userId: string, jobId: string) {
+export async function retryDeliveryJob(
+  db: Database,
+  userId: string,
+  jobId: string,
+  actorUserId = userId,
+) {
   if (!isQueueEnabled()) throw new Error("QUEUE_DISABLED");
 
   const [job] = await db
@@ -636,7 +663,7 @@ export async function retryDeliveryJob(db: Database, userId: string, jobId: stri
   await recordQueueEvent(db, {
     campaignId: job.campaignId,
     deliveryJobId: jobId,
-    actorUserId: userId,
+    actorUserId,
     eventType: "job_retry_requested",
   });
 

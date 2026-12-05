@@ -83,6 +83,8 @@ export type CampaignEvent = {
   id: string;
   campaignId: string;
   actorUserId: string;
+  actorEmail?: string | null;
+  actorName?: string | null;
   eventType: string;
   metadata: Record<string, unknown> | null;
   createdAt: string;
