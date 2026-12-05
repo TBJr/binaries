@@ -7,7 +7,8 @@ export type CampaignMailAddressInput = {
   campaignReplyToEnv?: string | null;
   campaignSenderEmail?: string | null;
   configFromEmail: string;
-  configReplyToEmail: string;
+  /** Optional MailConfig reply-to fallback when campaign reply-to env and From are unavailable. */
+  configReplyToEmail?: string;
 };
 
 export type CampaignMailAddresses = {
@@ -37,7 +38,7 @@ export function loadCampaignSenderEnv(env: NodeJS.ProcessEnv = process.env) {
 /**
  * Resolve campaign delivery From / Reply-To without changing transactional mail config.
  * Precedence — From: CAMPAIGN_FROM_EMAIL → campaign.senderEmail → MailConfig.fromEmail
- * Reply-To: CAMPAIGN_REPLY_TO_EMAIL → resolved From → MailConfig.email
+ * Reply-To: CAMPAIGN_REPLY_TO_EMAIL → resolved From → optional MailConfig.email
  */
 export function resolveCampaignMailAddresses(input: CampaignMailAddressInput): CampaignMailAddresses {
   const fromEmail =
@@ -45,8 +46,12 @@ export function resolveCampaignMailAddresses(input: CampaignMailAddressInput): C
     cleanEmail(input.campaignSenderEmail) ??
     normalizeEmail(input.configFromEmail);
 
+  const configReplyToEmail = input.configReplyToEmail
+    ? normalizeEmail(input.configReplyToEmail)
+    : null;
+
   const replyToEmail =
-    cleanEmail(input.campaignReplyToEnv) ?? fromEmail ?? normalizeEmail(input.configReplyToEmail);
+    cleanEmail(input.campaignReplyToEnv) ?? fromEmail ?? configReplyToEmail ?? fromEmail;
 
   return { fromEmail, replyToEmail };
 }
