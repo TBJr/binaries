@@ -93,6 +93,19 @@ describe("csv parse", () => {
     expect(() => parseCsvText('email\n"bad', 100)).toThrow(/invalid quoting|Escape double quotes/i);
   });
 
+  it("parses large CSVs without Math.max spread RangeError", () => {
+    const rowCount = 100_000;
+    const lines = ["Email,First Name"];
+    for (let i = 0; i < rowCount; i++) {
+      lines.push(`user${i}@example.com,Name${i}`);
+    }
+    const parsed = parseCsvText(lines.join("\n"), 100);
+    expect(parsed.headers).toEqual(["Email", "First Name"]);
+    expect(parsed.rows).toHaveLength(100);
+    expect(parsed.rows[0]).toEqual(["user0@example.com", "Name0"]);
+    expect(parsed.rows[99]).toEqual(["user99@example.com", "Name99"]);
+  });
+
   it("getCell returns empty string for missing columns", () => {
     expect(getCell(["a@example.com"], ["email"], "firstName")).toBe("");
   });

@@ -65,10 +65,18 @@ function parseWithDelimiter(csvText: string, delimiter: string): string[][] {
   }) as string[][];
 }
 
+function maxRowWidth(records: string[][]): number {
+  let max = 0;
+  for (const row of records) {
+    if (row.length > max) max = row.length;
+  }
+  return max;
+}
+
 function scoreRecords(records: string[][]): number {
   if (records.length === 0) return 0;
   const widths = records.map((row) => row.length);
-  const max = Math.max(...widths);
+  const max = maxRowWidth(records);
   if (max <= 1) return 1;
   const matching = widths.filter((width) => width === max).length;
   return max * 1000 + matching;
@@ -76,7 +84,7 @@ function scoreRecords(records: string[][]): number {
 
 function looksCollapsedWithOtherDelimiter(csvText: string, records: string[][]): boolean {
   if (records.length === 0) return false;
-  if (Math.max(...records.map((row) => row.length)) > 1) return false;
+  if (maxRowWidth(records) > 1) return false;
   const sample = records
     .slice(0, 5)
     .map((row) => row[0] ?? "")
