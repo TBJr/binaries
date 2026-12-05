@@ -4,6 +4,7 @@ import { Link, useParams } from "react-router-dom";
 import { ContactsTable } from "@/components/recipients/ContactsTable";
 import { RecipientsNav } from "@/components/recipients/RecipientsNav";
 import { PageMeta } from "@/components/layout/PageMeta";
+import { useAppNotice } from "@/components/notices/AppNotice";
 import { AppPageContainer } from "@/components/shared/AppPageContainer";
 import { PageHeader } from "@/components/shared/PageHeader";
 import { Button } from "@/components/ui/button";
@@ -18,11 +19,11 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
+import { useAsyncAction } from "@/hooks/useAsyncAction";
 import {
   addContactsToList,
   fetchContacts,
   fetchListDetail,
-  RecipientsApiError,
   removeContactsFromList,
   updateContactList,
   type Contact,
@@ -31,6 +32,10 @@ import {
 
 export function ContactListDetailsPage() {
   const { listId } = useParams<{ listId: string }>();
+  const { notify } = useAppNotice();
+  const addAction = useAsyncAction("Could not add contacts");
+  const removeAction = useAsyncAction("Could not remove contacts");
+  const toggleAction = useAsyncAction("Could not update list");
   const [list, setList] = useState<ContactList | null>(null);
   const [contacts, setContacts] = useState<Contact[]>([]);
   const [loading, setLoading] = useState(true);
@@ -41,8 +46,7 @@ export function ContactListDetailsPage() {
   const [pickerContacts, setPickerContacts] = useState<Contact[]>([]);
   const [pickerSelected, setPickerSelected] = useState<Set<string>>(new Set());
   const [pickerQ, setPickerQ] = useState("");
-  const [addError, setAddError] = useState<string | null>(null);
-  const [addBusy, setAddBusy] = useState(false);
+  const [pageError, setPageError] = useState<string | null>(null);
 
   const refresh = useCallback(() => {
     if (!listId) return Promise.resolve();
@@ -70,7 +74,7 @@ export function ContactListDetailsPage() {
   const openAddContacts = () => {
     setPickerSelected(new Set());
     setPickerQ("");
-    setAddError(null);
+    addAction.clearError();
     setAddOpen(true);
     fetchContacts({ page: 1, limit: 100 })
       .then((res) => setPickerContacts(res.contacts))
@@ -91,29 +95,42 @@ export function ContactListDetailsPage() {
 
   const confirmAddContacts = async () => {
     if (!listId || pickerSelected.size === 0) return;
-    setAddBusy(true);
-    setAddError(null);
-    try {
-      await addContactsToList(listId, { contactIds: Array.from(pickerSelected) });
-      setAddOpen(false);
-      setPickerSelected(new Set());
-      setLoading(true);
-      await refresh();
-    } catch (err) {
-      setAddError(err instanceof RecipientsApiError ? err.message : "Could not add contacts");
-    } finally {
-      setAddBusy(false);
-      setLoading(false);
-    }
+    const result = await addAction.run(() =>
+      addContactsToList(listId, { contactIds: Array.from(pickerSelected) }),
+    );
+    if (!result.ok) return;
+    setAddOpen(false);
+    setPickerSelected(new Set());
+    notify({ tone: "success", message: "Contacts added to list." });
+    setLoading(true);
+    await refresh();
+    setLoading(false);
   };
 
   const removeSelected = async () => {
     if (!listId || selectedIds.size === 0) return;
-    await removeContactsFromList(listId, Array.from(selectedIds));
+    const result = await removeAction.run(() =>
+      removeContactsFromList(listId, Array.from(selectedIds)),
+    );
+    if (!result.ok) {
+      if (!result.skipped) setPageError(result.error);
+      return;
+    }
     setSelectedIds(new Set());
+    notify({ tone: "success", message: "Contacts removed from list." });
     setLoading(true);
     await refresh();
     setLoading(false);
+  };
+
+  const handleToggleTestList = async (next: boolean) => {
+    if (!list) return;
+    const result = await toggleAction.run(() => updateContactList(list.id, { isTestList: next }));
+    if (!result.ok) {
+      if (!result.skipped) setPageError(result.error);
+      return;
+    }
+    await refresh();
   };
 
   if (!listId) return null;
@@ -130,27 +147,38 @@ export function ContactListDetailsPage() {
               <Button variant="outline" asChild><Link to="/app/recipients/lists/">Back to lists</Link></Button>
               {list?.canAddContacts ? <Button onClick={openAddContacts}>Add contacts</Button> : null}
               {list?.canManage && selectedIds.size > 0 ? (
-                <Button variant="destructive" onClick={() => void removeSelected()}>Remove selected</Button>
+                <Button
+                  variant="destructive"
+                  pending={removeAction.pending}
+                  pendingLabel="Removing…"
+                  onClick={() => void removeSelected()}
+                >
+                  Remove selected
+                </Button>
               ) : null}
             </>
           }
         />
         <RecipientsNav />
+        {pageError ? (
+          <p className="mb-4 text-sm text-destructive" role="alert">
+            {pageError}
+          </p>
+        ) : null}
         {list?.canManage ? (
           <label className="mb-4 flex items-start gap-2 text-sm">
             <input
               type="checkbox"
               className="mt-0.5 size-4 accent-primary"
               checked={list.isTestList}
-              onChange={(event) => {
-                const next = event.target.checked;
-                void updateContactList(list.id, { isTestList: next }).then(() => refresh());
-              }}
+              disabled={toggleAction.pending}
+              onChange={(event) => void handleToggleTestList(event.target.checked)}
             />
             <span>
               <span className="font-medium">Test list</span>
               <span className="block text-muted-foreground">
                 Purpose: testing. Settings → Test Message can send one separate email to each eligible member.
+                {toggleAction.pending ? " Updating…" : ""}
               </span>
             </span>
           </label>
@@ -241,13 +269,19 @@ export function ContactListDetailsPage() {
               );
             })}
           </ul>
-          {addError ? <p className="text-sm text-destructive">{addError}</p> : null}
+          {addAction.error ? (
+            <p className="text-sm text-destructive" role="alert">
+              {addAction.error}
+            </p>
+          ) : null}
           <DialogFooter>
             <Button
-              disabled={addBusy || pickerSelected.size === 0}
+              disabled={pickerSelected.size === 0}
+              pending={addAction.pending}
+              pendingLabel="Adding…"
               onClick={() => void confirmAddContacts()}
             >
-              {addBusy ? "Adding…" : `Add ${pickerSelected.size || ""} contact${pickerSelected.size === 1 ? "" : "s"}`}
+              {`Add ${pickerSelected.size || ""} contact${pickerSelected.size === 1 ? "" : "s"}`}
             </Button>
           </DialogFooter>
         </DialogContent>

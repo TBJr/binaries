@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 
 import { RecipientsNav } from "@/components/recipients/RecipientsNav";
 import { PageMeta } from "@/components/layout/PageMeta";
+import { useAppNotice } from "@/components/notices/AppNotice";
 import { AppPageContainer } from "@/components/shared/AppPageContainer";
 import { EmptyState } from "@/components/shared/EmptyState";
 import { PageHeader } from "@/components/shared/PageHeader";
@@ -25,6 +26,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
+import { useAsyncAction } from "@/hooks/useAsyncAction";
 import { useAuthorization } from "@/lib/authorization";
 import {
   createContactList,
@@ -36,6 +38,10 @@ import {
 
 export function ContactListsPage() {
   const { can, allowListCreation } = useAuthorization();
+  const { notify } = useAppNotice();
+  const createAction = useAsyncAction("Could not create list");
+  const deleteAction = useAsyncAction("Could not delete list");
+  const toggleAction = useAsyncAction("Could not update list");
   const [lists, setLists] = useState<ContactList[]>([]);
   const [loading, setLoading] = useState(true);
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -43,18 +49,25 @@ export function ContactListsPage() {
   const [description, setDescription] = useState("");
   const [isTestList, setIsTestList] = useState(false);
   const [pendingDelete, setPendingDelete] = useState<ContactList | null>(null);
+  const [togglingListId, setTogglingListId] = useState<string | null>(null);
+  const [pageError, setPageError] = useState<string | null>(null);
 
   const load = useCallback(() => {
     let cancelled = false;
+    setLoading(true);
     fetchContactLists()
       .then((res) => {
         if (!cancelled) {
           setLists(res.lists);
+          setPageError(null);
           setLoading(false);
         }
       })
       .catch(() => {
-        if (!cancelled) setLoading(false);
+        if (!cancelled) {
+          setPageError("Contact lists could not be loaded.");
+          setLoading(false);
+        }
       });
     return () => {
       cancelled = true;
@@ -63,6 +76,44 @@ export function ContactListsPage() {
 
   useEffect(() => load(), [load]);
 
+  const handleCreate = async () => {
+    const result = await createAction.run(() =>
+      createContactList({ name, description, isTestList }),
+    );
+    if (!result.ok) return;
+    setDialogOpen(false);
+    setName("");
+    setDescription("");
+    setIsTestList(false);
+    notify({ tone: "success", message: "List created." });
+    load();
+  };
+
+  const handleToggleTestList = async (list: ContactList) => {
+    setTogglingListId(list.id);
+    const result = await toggleAction.run(() =>
+      updateContactList(list.id, { isTestList: !list.isTestList }),
+    );
+    setTogglingListId(null);
+    if (!result.ok) {
+      if (!result.skipped) setPageError(result.error);
+      return;
+    }
+    load();
+  };
+
+  const handleDelete = async () => {
+    if (!pendingDelete) return;
+    const result = await deleteAction.run(() => deleteContactList(pendingDelete.id));
+    if (!result.ok) {
+      if (!result.skipped) setPageError(result.error);
+      return;
+    }
+    setPendingDelete(null);
+    notify({ tone: "success", message: "List deleted." });
+    load();
+  };
+
   return (
     <>
       <PageMeta title="Contact lists | Binaries.nl" description="Contact lists." canonicalPath="/app/recipients/lists/" />
@@ -70,9 +121,20 @@ export function ContactListsPage() {
         <PageHeader
           title="Contact lists"
           description="Organize contacts into reusable lists."
-          actions={can("lists.create") && allowListCreation ? <Button onClick={() => setDialogOpen(true)}><Plus /> Create list</Button> : null}
+          actions={
+            can("lists.create") && allowListCreation ? (
+              <Button onClick={() => setDialogOpen(true)}>
+                <Plus /> Create list
+              </Button>
+            ) : null
+          }
         />
         <RecipientsNav />
+        {pageError ? (
+          <p className="text-sm text-destructive" role="alert">
+            {pageError}
+          </p>
+        ) : null}
         {loading ? (
           <Skeleton className="h-40 w-full" />
         ) : lists.length === 0 ? (
@@ -92,18 +154,29 @@ export function ContactListsPage() {
                     {list.isTestList ? <Badge variant="outline">Test list</Badge> : null}
                     {!list.canManage ? <Badge variant="secondary">View only</Badge> : null}
                   </div>
-                  {list.canManage ? <div className="flex items-center gap-1">
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => void updateContactList(list.id, { isTestList: !list.isTestList }).then(() => load())}
-                    >
-                      {list.isTestList ? "Unmark test list" : "Mark as test list"}
-                    </Button>
-                    <Button variant="ghost" size="icon-sm" onClick={() => setPendingDelete(list)} aria-label="Delete list">
-                    <Trash2 />
-                  </Button>
-                  </div> : null}
+                  {list.canManage ? (
+                    <div className="flex items-center gap-1">
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        pending={toggleAction.pending && togglingListId === list.id}
+                        pendingLabel={list.isTestList ? "Updating…" : "Updating…"}
+                        disabled={toggleAction.pending || deleteAction.pending}
+                        onClick={() => void handleToggleTestList(list)}
+                      >
+                        {list.isTestList ? "Unmark test list" : "Mark as test list"}
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="icon-sm"
+                        disabled={toggleAction.pending || deleteAction.pending}
+                        onClick={() => setPendingDelete(list)}
+                        aria-label="Delete list"
+                      >
+                        <Trash2 />
+                      </Button>
+                    </div>
+                  ) : null}
                 </CardHeader>
                 {list.description ? (
                   <CardContent className="pt-0 text-sm text-muted-foreground">{list.description}</CardContent>
@@ -114,37 +187,60 @@ export function ContactListsPage() {
         )}
       </AppPageContainer>
 
-      <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
+      <Dialog
+        open={dialogOpen}
+        onOpenChange={(open) => {
+          setDialogOpen(open);
+          if (!open) createAction.clearError();
+        }}
+      >
         <DialogContent>
-          <DialogHeader><DialogTitle>Create list</DialogTitle></DialogHeader>
+          <DialogHeader>
+            <DialogTitle>Create list</DialogTitle>
+          </DialogHeader>
           <div className="space-y-3">
             <div className="space-y-1.5">
               <Label>Name</Label>
-              <Input value={name} onChange={(e) => setName(e.target.value)} />
+              <Input value={name} onChange={(e) => setName(e.target.value)} disabled={createAction.pending} />
             </div>
             <div className="space-y-1.5">
               <Label>Description</Label>
-              <Textarea value={description} onChange={(e) => setDescription(e.target.value)} />
+              <Textarea
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                disabled={createAction.pending}
+              />
             </div>
             <label className="flex items-start gap-2 text-sm">
               <input
                 type="checkbox"
                 className="mt-0.5 size-4 accent-primary"
                 checked={isTestList}
+                disabled={createAction.pending}
                 onChange={(event) => setIsTestList(event.target.checked)}
               />
               <span>Test list. Settings → Test Message can send a separate email to each eligible member.</span>
             </label>
           </div>
+          {createAction.error ? (
+            <p className="text-sm text-destructive" role="alert">
+              {createAction.error}
+            </p>
+          ) : null}
           <DialogFooter>
-            <Button onClick={() => void createContactList({ name, description, isTestList }).then(() => { setDialogOpen(false); setName(""); setDescription(""); setIsTestList(false); void load(); })}>
+            <Button
+              onClick={() => void handleCreate()}
+              disabled={!name.trim()}
+              pending={createAction.pending}
+              pendingLabel="Creating…"
+            >
               Create
             </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
 
-      <AlertDialog open={Boolean(pendingDelete)} onOpenChange={(open) => !open && setPendingDelete(null)}>
+      <AlertDialog open={Boolean(pendingDelete)} onOpenChange={(open) => !open && !deleteAction.pending && setPendingDelete(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>Delete list?</AlertDialogTitle>
@@ -152,9 +248,22 @@ export function ContactListsPage() {
               Contacts in this list will not be deleted. Only list membership is removed.
             </AlertDialogDescription>
           </AlertDialogHeader>
+          {deleteAction.error ? (
+            <p className="text-sm text-destructive" role="alert">
+              {deleteAction.error}
+            </p>
+          ) : null}
           <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction variant="destructive" onClick={() => pendingDelete && void deleteContactList(pendingDelete.id).then(() => { setPendingDelete(null); void load(); })}>
+            <AlertDialogCancel disabled={deleteAction.pending}>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              variant="destructive"
+              pending={deleteAction.pending}
+              pendingLabel="Deleting…"
+              onClick={(event) => {
+                event.preventDefault();
+                void handleDelete();
+              }}
+            >
               Delete list
             </AlertDialogAction>
           </AlertDialogFooter>

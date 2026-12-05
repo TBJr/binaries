@@ -15,7 +15,7 @@ type Notice = {
 };
 
 type AppNoticeContextValue = {
-  notify: (followUp: Pick<TestSendFollowUp, "tone" | "message" | "action">) => void;
+  notify: (followUp: Pick<TestSendFollowUp, "tone" | "message"> & { action?: TestSendFollowUp["action"] }) => void;
 };
 
 const AppNoticeContext = createContext<AppNoticeContextValue | null>(null);
@@ -46,11 +46,14 @@ export function AppNoticeProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const notify = useCallback(
-    (followUp: Pick<TestSendFollowUp, "tone" | "message" | "action">) => {
+    (followUp: Pick<TestSendFollowUp, "tone" | "message"> & { action?: TestSendFollowUp["action"] }) => {
       const message = followUp.message.trim();
       if (!message) return;
       const id = crypto.randomUUID();
-      setNotices((current) => [...current.slice(-2), { id, tone: followUp.tone, message, action: followUp.action }]);
+      setNotices((current) => [
+        ...current.slice(-2),
+        { id, tone: followUp.tone, message, action: followUp.action ?? null },
+      ]);
       if (followUp.tone === "success") {
         const timer = window.setTimeout(() => dismiss(id), 8000);
         timers.current.push(timer);
