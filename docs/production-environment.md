@@ -70,7 +70,7 @@ Never prefix secrets with `VITE_`.
 
 ### Resend sending domain
 
-Verify a dedicated sending subdomain in Resend (`mail.binaries.nl`), publish the SPF/DKIM records Resend provides, and configure `RESEND_FROM_EMAIL=sales@mail.binaries.nl`. Use the same address for `RESEND_INBOUND_EMAIL` and, on the Railway worker, `CAMPAIGN_FROM_EMAIL` / `CAMPAIGN_REPLY_TO_EMAIL` so campaign replies land in the sales Resend inbox. Use the records and status shown by Resend rather than copying DNS values from another account. A separate subdomain can isolate legitimate sending reputation; it must not be used to evade spam, abuse, or provider enforcement. Continue to send only appropriate mail to recipients with valid consent.
+Verify a dedicated sending subdomain in Resend (`mail.binaries.nl`), publish the SPF/DKIM records Resend provides, and set `RESEND_FROM_EMAIL=sales@mail.binaries.nl` on **Vercel and Railway** (Settings shows this value as the sending address). Use the same address for `RESEND_INBOUND_EMAIL` and worker `CAMPAIGN_FROM_EMAIL` / `CAMPAIGN_REPLY_TO_EMAIL` so campaign replies land in the sales Resend inbox. Run migration `0017_rewrite_support_sender_to_sales` (`npm run db:migrate`) to rewrite existing draft/campaign `sender_email` rows from `support@mail.binaries.nl` to `sales@mail.binaries.nl`. Use the records and status shown by Resend rather than copying DNS values from another account. A separate subdomain can isolate legitimate sending reputation; it must not be used to evade spam, abuse, or provider enforcement. Continue to send only appropriate mail to recipients with valid consent.
 
 ### Daily send cap
 
