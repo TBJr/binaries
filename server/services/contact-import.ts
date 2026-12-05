@@ -17,6 +17,11 @@ export type ColumnMapping = {
   phone?: string;
 };
 
+function mappedColumn(value: string | undefined): string | undefined {
+  const trimmed = value?.trim();
+  return trimmed ? trimmed : undefined;
+}
+
 export function previewCsvImport(csvText: string) {
   const parsed = parseCsvText(csvText, IMPORT_LIMITS.previewRows);
   return {
@@ -44,12 +49,24 @@ export async function executeCsvImport(
     errors: [] as { row: number; message: string }[],
   };
 
+  const emailColumn = mappedColumn(mapping.email);
+  if (!emailColumn) {
+    results.invalid = parsed.rows.length;
+    results.errors.push({ row: 0, message: "Email column mapping is required" });
+    return results;
+  }
+
+  const firstNameColumn = mappedColumn(mapping.firstName);
+  const lastNameColumn = mappedColumn(mapping.lastName);
+  const companyColumn = mappedColumn(mapping.company);
+  const phoneColumn = mappedColumn(mapping.phone);
+
   const seenInFile = new Set<string>();
 
   for (let index = 0; index < parsed.rows.length; index += 1) {
     const row = parsed.rows[index];
     const rowNumber = index + 2;
-    const rawEmail = getCell(row, parsed.headers, mapping.email);
+    const rawEmail = getCell(row, parsed.headers, emailColumn);
 
     if (!rawEmail) {
       results.invalid += 1;
@@ -70,11 +87,19 @@ export async function executeCsvImport(
     }
     seenInFile.add(email);
 
-    const [existing] = await db
-      .select({ id: contacts.id })
-      .from(contacts)
-      .where(and(eq(contacts.userId, userId), eq(contacts.email, email)))
-      .limit(1);
+    let existing: { id: string } | undefined;
+    try {
+      const [found] = await db
+        .select({ id: contacts.id })
+        .from(contacts)
+        .where(and(eq(contacts.userId, userId), eq(contacts.email, email)))
+        .limit(1);
+      existing = found;
+    } catch {
+      results.invalid += 1;
+      results.errors.push({ row: rowNumber, message: "Could not check for existing contact" });
+      continue;
+    }
 
     if (existing) {
       results.duplicates += 1;
@@ -83,23 +108,31 @@ export async function executeCsvImport(
 
     results.validRows += 1;
 
-    const [suppressed] = await db
-      .select({ id: emailSuppressions.id })
-      .from(emailSuppressions)
-      .where(and(eq(emailSuppressions.userId, userId), eq(emailSuppressions.email, email)))
-      .limit(1);
+    let suppressed: { id: string } | undefined;
+    try {
+      const [found] = await db
+        .select({ id: emailSuppressions.id })
+        .from(emailSuppressions)
+        .where(and(eq(emailSuppressions.userId, userId), eq(emailSuppressions.email, email)))
+        .limit(1);
+      suppressed = found;
+    } catch {
+      results.invalid += 1;
+      results.errors.push({ row: rowNumber, message: "Could not check suppression list" });
+      continue;
+    }
 
-    const firstName = mapping.firstName
-      ? getCell(row, parsed.headers, mapping.firstName).slice(0, CONTACT_LIMITS.firstNameMax)
+    const firstName = firstNameColumn
+      ? getCell(row, parsed.headers, firstNameColumn).slice(0, CONTACT_LIMITS.firstNameMax)
       : "";
-    const lastName = mapping.lastName
-      ? getCell(row, parsed.headers, mapping.lastName).slice(0, CONTACT_LIMITS.lastNameMax)
+    const lastName = lastNameColumn
+      ? getCell(row, parsed.headers, lastNameColumn).slice(0, CONTACT_LIMITS.lastNameMax)
       : "";
-    const company = mapping.company
-      ? getCell(row, parsed.headers, mapping.company).slice(0, CONTACT_LIMITS.companyMax)
+    const company = companyColumn
+      ? getCell(row, parsed.headers, companyColumn).slice(0, CONTACT_LIMITS.companyMax)
       : "";
-    const phone = mapping.phone
-      ? getCell(row, parsed.headers, mapping.phone).slice(0, CONTACT_LIMITS.phoneMax)
+    const phone = phoneColumn
+      ? getCell(row, parsed.headers, phoneColumn).slice(0, CONTACT_LIMITS.phoneMax)
       : "";
 
     const status = suppressed ? "unsubscribed" : "unknown";
@@ -130,19 +163,23 @@ export async function executeCsvImport(
     }
   }
 
-  await recordAuditEvent(db, {
-    action: AUDIT_ACTIONS.contactsImported,
-    category: "CONTACT",
-    actorUserId: actorUserId ?? userId,
-    resourceType: "contact_import",
-    metadata: {
-      totalRows: results.totalRows,
-      imported: results.imported,
-      duplicates: results.duplicates,
-      invalid: results.invalid,
-      suppressed: results.suppressed,
-    },
-  });
+  try {
+    await recordAuditEvent(db, {
+      action: AUDIT_ACTIONS.contactsImported,
+      category: "CONTACT",
+      actorUserId: actorUserId ?? userId,
+      resourceType: "contact_import",
+      metadata: {
+        totalRows: results.totalRows,
+        imported: results.imported,
+        duplicates: results.duplicates,
+        invalid: results.invalid,
+        suppressed: results.suppressed,
+      },
+    });
+  } catch (error) {
+    console.error("[contacts.import] audit event failed", error);
+  }
 
   return results;
 }

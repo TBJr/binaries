@@ -6,12 +6,20 @@ export const IMPORT_LIMITS = {
   previewRows: 25,
 } as const;
 
+const optionalMappedColumn = z
+  .string()
+  .optional()
+  .transform((value) => {
+    const trimmed = value?.trim();
+    return trimmed ? trimmed : undefined;
+  });
+
 export const csvColumnMappingSchema = z.object({
-  email: z.string().min(1),
-  firstName: z.string().optional(),
-  lastName: z.string().optional(),
-  company: z.string().optional(),
-  phone: z.string().optional(),
+  email: z.string().trim().min(1),
+  firstName: optionalMappedColumn,
+  lastName: optionalMappedColumn,
+  company: optionalMappedColumn,
+  phone: optionalMappedColumn,
 });
 
 export const importPreviewSchema = z.object({

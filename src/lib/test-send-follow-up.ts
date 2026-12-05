@@ -2,6 +2,8 @@ import { explainApiError } from "./mail-user-errors.js";
 
 /** Existing Sent mailbox route. IMAP-backed; not the History page. */
 export const SENT_ROUTE = "/app/sent/";
+/** Outbound send history when IMAP Sent copies are unavailable. */
+export const HISTORY_ROUTE = "/app/history/";
 
 export type TestSendNoticeTone = "success" | "warning" | "error";
 
@@ -46,8 +48,34 @@ function goToSent(message: string): TestSendFollowUp {
   return { tone: "success", message, navigateTo: SENT_ROUTE, action: null };
 }
 
-function viewSentAction(): TestSendFollowUp["action"] {
-  return { label: "View Sent", to: SENT_ROUTE };
+function goToHistory(message: string): TestSendFollowUp {
+  return { tone: "success", message, navigateTo: HISTORY_ROUTE, action: null };
+}
+
+function viewHistoryAction(): TestSendFollowUp["action"] {
+  return { label: "View Sending history", to: HISTORY_ROUTE };
+}
+
+function hasImapSentCopy(sentCopyStatus: string | null | undefined) {
+  return sentCopyStatus === "appended" || sentCopyStatus === "already_present";
+}
+
+function followAcceptedSend(message: string, sentCopyStatus: string | null | undefined): TestSendFollowUp {
+  if (sentCopyStatus === "not_configured" || sentCopyStatus == null) {
+    return goToHistory(
+      `${message} No IMAP mailbox is configured for the Sent folder. Open Sending history for the outbound record.`,
+    );
+  }
+  if (hasImapSentCopy(sentCopyStatus)) {
+    return goToSent(message);
+  }
+  return goToSent(
+    `${message}${
+      sentCopyStatus === "failed" || sentCopyStatus === "folder_missing"
+        ? " The sent-folder copy was not saved."
+        : ""
+    }`,
+  );
 }
 
 function skippedCount(summary: TestListOutcomeCounts) {
@@ -155,12 +183,10 @@ function withDuplicate(message: string, duplicate: boolean) {
 
 export function singleTestSendFollowUp(submission: SingleTestOutcome, duplicate: boolean): TestSendFollowUp {
   if (submission.smtpAccepted && submission.status === "accepted") {
-    if (duplicate) return goToSent(DUPLICATE_SINGLE);
-    const saved =
-      submission.sentCopyStatus === "failed" || submission.sentCopyStatus === "folder_missing"
-        ? " The sent-folder copy was not saved."
-        : "";
-    return goToSent(`Test message sent successfully.${saved}`);
+    if (duplicate) {
+      return followAcceptedSend(DUPLICATE_SINGLE, submission.sentCopyStatus);
+    }
+    return followAcceptedSend("Test message sent successfully.", submission.sentCopyStatus);
   }
   if (submission.status === "uncertain") {
     return stay(
@@ -179,13 +205,14 @@ export function singleTestSendFollowUp(submission: SingleTestOutcome, duplicate:
 export function testListFollowUp(summary: TestListOutcomeCounts, duplicate: boolean): TestSendFollowUp {
   if (isFullListSuccess(summary)) {
     const message = duplicate ? DUPLICATE_LIST : successListMessage(summary.smtpAccepted);
-    return goToSent(message);
+    // List sends do not report per-recipient IMAP copy status; prefer History unless IMAP Sent is known.
+    return goToHistory(`${message} Open Sending history for outbound records.`);
   }
 
   const category = categoryMessage(summary);
   const message = withDuplicate(category ?? countMessage(summary), duplicate);
   const tone: TestSendNoticeTone = summary.smtpAccepted > 0 ? "warning" : "error";
-  return stay(tone, message, summary.smtpAccepted > 0 ? viewSentAction() : null);
+  return stay(tone, message, summary.smtpAccepted > 0 ? viewHistoryAction() : null);
 }
 
 export function testListResultHeading(summary: TestListOutcomeCounts) {

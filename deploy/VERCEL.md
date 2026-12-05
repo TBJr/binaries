@@ -45,9 +45,9 @@ Set these in the Vercel project (Production and Preview as needed):
 
 Optional branding: `APP_NAME`, `APP_COMPANY_NAME`, `VITE_CONTACT_EMAIL`.
 
-Mailbox variables (`SPACEMAIL_*`) are only required for IMAP inbox access and sent-folder copies.
+Mailbox variables (`SPACEMAIL_*`) are required for Inbox, the IMAP Sent folder, and sent-folder copies. Resend alone is enough for outbound delivery; Sending history records those accepts when IMAP is not configured.
 
-The Mailbox settings page lets a super admin select the active provider for all outbound system mail. Resend is selected by default; Spacemail is selectable only when its `SMTP_*` credentials are configured. IMAP inbox access and sent-folder copies remain optional and require `SPACEMAIL_*` mailbox credentials.
+The Mailbox settings page lets a super admin select the active provider for all outbound system mail. Resend is selected by default and is outbound only; Spacemail is selectable only when its `SMTP_*` credentials are configured. IMAP inbox access and sent-folder copies remain optional and require `SPACEMAIL_*` mailbox credentials.
 
 Resend outbound messages use its HTTPS API, not SMTP, to avoid SMTP egress and long connection stalls in serverless functions. Spacemail remains an SMTP option.
 

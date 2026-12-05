@@ -5,13 +5,25 @@ export type ParsedCsv = {
   rows: string[][];
 };
 
+export class CsvParseError extends Error {
+  constructor(message = "The CSV could not be parsed. Check quoting and encoding, then try again.") {
+    super(message);
+    this.name = "CsvParseError";
+  }
+}
+
 export function parseCsvText(csvText: string, maxRows: number): ParsedCsv {
-  const records = parse(csvText, {
-    bom: true,
-    relax_column_count: true,
-    skip_empty_lines: true,
-    trim: true,
-  }) as string[][];
+  let records: string[][];
+  try {
+    records = parse(csvText, {
+      bom: true,
+      relax_column_count: true,
+      skip_empty_lines: true,
+      trim: true,
+    }) as string[][];
+  } catch {
+    throw new CsvParseError();
+  }
 
   if (records.length === 0) {
     return { headers: [], rows: [] };

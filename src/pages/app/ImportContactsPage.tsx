@@ -11,6 +11,15 @@ import { importContacts, previewCsvImport } from "@/lib/recipients-api";
 
 type Step = 1 | 2 | 3 | 4 | 5;
 
+function mappingForImport(mapping: Record<string, string>) {
+  const next: Record<string, string> = { email: mapping.email ?? "" };
+  for (const key of ["firstName", "lastName", "company", "phone"] as const) {
+    const value = mapping[key]?.trim();
+    if (value) next[key] = value;
+  }
+  return next;
+}
+
 export function ImportContactsPage() {
   const [step, setStep] = useState<Step>(1);
   const [csvText, setCsvText] = useState("");
@@ -32,7 +41,7 @@ export function ImportContactsPage() {
     setTotalRows(0);
     setResult(null);
     if (file.size > 2_000_000) {
-      setError("this csv si larger than 2 MB. Please choose a smaller file.");
+      setError("This CSV is larger than 2 MB. Please choose a smaller file.");
       return;
     }
     setLoading(true);
@@ -63,7 +72,7 @@ export function ImportContactsPage() {
     setLoading(true);
     setError(null);
     try {
-      const res = await importContacts(csvText, mapping);
+      const res = await importContacts(csvText, mappingForImport(mapping));
       setResult(res.result);
       setStep(5);
     } catch (err) {
@@ -88,14 +97,19 @@ export function ImportContactsPage() {
             {step === 1 ? (
               <div className="space-y-2">
                 <Label htmlFor="csv-file">Upload CSV (UTF-8)</Label>
-                 <input id="csv-file" className="block w-full max-w-full text-sm file:mr-3 file:rounded-md file:border-0 file:bg-secondary file:px-3 file:py-2" type="file" accept=".csv,text/csv" disabled={loading} onChange={(e) => void onFile(e.target.files?.[0] ?? null)} />
+                <input
+                  id="csv-file"
+                  className="block w-full max-w-full text-sm file:mr-3 file:rounded-md file:border-0 file:bg-secondary file:px-3 file:py-2"
+                  type="file"
+                  accept=".csv,text/csv"
+                  disabled={loading}
+                  onChange={(e) => void onFile(e.target.files?.[0] ?? null)}
+                />
                 {loading ? <p className="text-xs text-muted-foreground">Reading and validating CSV…</p> : null}
-                <p className="text-xs text-muted-foreground">Max 2 MB / 10,000 rows. Imports use unknown consent unless suppressed.</p>
+                <p className="text-xs text-muted-foreground">Max 2 MB / 10,000 rows. Imports use unknown consent unless suppressed. Only an Email column is required.</p>
                 <a className="inline-flex h-9 items-center rounded-md border px-3 text-sm font-medium hover:bg-accent" href="/assets/contact-import-template.csv" download>
                   Download CSV template
                 </a>
-                <input id="csv-file" className="block w-full max-w-full text-sm file:mr-3 file:rounded-md file:border-0 file:bg-secondary file:px-3 file:py-2" type="file" accept=".csv,text/csv" onChange={(e) => void onFile(e.target.files?.[0] ?? null)} />
-                <p className="text-xs text-muted-foreground">Max 2MB / 10,000 rows. Imports use unknown consent unless suppressed.</p>
               </div>
             ) : null}
 
@@ -120,7 +134,7 @@ export function ImportContactsPage() {
               <div className="grid gap-3 sm:grid-cols-2">
                 {(["email", "firstName", "lastName", "company", "phone"] as const).map((field) => (
                   <div key={field} className="space-y-1">
-                    <Label>{field === "email" ? "Email (required)" : field}</Label>
+                    <Label>{field === "email" ? "Email (required)" : `${field} (optional)`}</Label>
                     <select
                       className="native-select"
                       value={mapping[field] ?? ""}

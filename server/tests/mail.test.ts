@@ -10,6 +10,8 @@ import { friendlyMailError, redactSecrets } from "../mail/errors.js";
 import { plainTextToSafeHtml, sanitizeInboundHtml } from "../mail/html.js";
 import { messagePageRange } from "../mail/pagination.js";
 import { assessTestSendRateLimit } from "../mail/rate-limit.js";
+import { individualSendNote } from "../mail/individual-send-public.js";
+import { submissionNote } from "../mail/public.js";
 import { findSentMailbox } from "../mail/sent-folder.js";
 import { queueEnvSchema } from "../queue/configuration.js";
 
@@ -60,6 +62,13 @@ describe("mailbox configuration", () => {
       expect(loaded.config.smtpHost).toBe("smtp.resend.com");
       expect(loaded.config.fromEmail).toBe("sender@mail.example.com");
     }
+  });
+
+  it("explains missing IMAP sent copies in public submission notes", () => {
+    const note = submissionNote("accepted", "not_configured");
+    expect(note).toContain("No IMAP mailbox is configured");
+    expect(note).toContain("Sending history");
+    expect(individualSendNote("accepted", "not_configured")).toContain("Sending history");
   });
 
   it("uses configured Spacemail SMTP settings when selected", () => {
@@ -201,11 +210,9 @@ describe("mailbox safety", () => {
     ).toBe(false);
     expect(
       assessTestSendRateLimit(
-        [
-          { createdAt: new Date("2026-10-09T11:10:00.000Z") },
-          { createdAt: new Date("2026-10-09T11:30:00.000Z") },
-          { createdAt: new Date("2026-10-09T11:50:00.000Z") },
-        ],
+        Array.from({ length: 10 }, (_, index) => ({
+          createdAt: new Date(Date.UTC(2026, 9, 9, 11, index * 5, 0)),
+        })),
         now,
       ).allowed,
     ).toBe(false);

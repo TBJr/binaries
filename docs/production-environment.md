@@ -49,7 +49,7 @@ Never prefix secrets with `VITE_`.
 | `QUEUE_MAX_ATTEMPTS` | Job retry cap | Optional | Vercel API, Railway | No | Default `3`. |
 | `QUEUE_JOB_RETENTION_DAYS` | BullMQ retention | Optional | Vercel API, Railway | No | Default `7`. |
 | `QUEUE_SIMULATION_DELAY_MS` | Simulated send delay | Optional | Railway worker | No | Default `25`. Ignored for live delivery. |
-| `SPACEMAIL_IMAP_HOST` | Incoming mailbox IMAP host | Required for mailbox features | Vercel API | No | Must be `mail.spacemail.com`; Resend does not provide inbox/IMAP access. |
+| `SPACEMAIL_IMAP_HOST` | Incoming mailbox IMAP host | Required for Inbox/Sent | Vercel API | No | Must be `mail.spacemail.com`. Resend is outbound only and does not provide inbox/IMAP access; without these vars, Inbox/Sent stay unavailable and Sending history holds outbound records. |
 | `SPACEMAIL_IMAP_PORT` | IMAP port | Required for mailbox | Vercel API | No | `993` with `SPACEMAIL_IMAP_SECURE=true`. |
 | `SPACEMAIL_IMAP_SECURE` | IMAP TLS | Required for mailbox | Vercel API | No | |
 | `SPACEMAIL_EMAIL` | Incoming mailbox login / reply-to address | Required for mailbox | Vercel API | No | Outgoing From address is `RESEND_FROM_EMAIL`. |

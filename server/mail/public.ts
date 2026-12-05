@@ -72,11 +72,14 @@ export type PublicSubmission = {
 
 export type MailStatus = {
   configured: boolean;
+  /** Outbound provider credentials are present (Resend and/or Spacemail SMTP). */
   provider: "resend" | "spacemail";
   accountEmail: string | null;
   senderEmail: string | null;
   testRecipients: string[];
   senderName: string | null;
+  /** True when Spacemail IMAP is configured for Inbox/Sent. Resend does not provide inbox access. */
+  incomingConfigured: boolean;
   outgoing: { status: ConnectionState; error: string | null };
   incoming: { status: ConnectionState; error: string | null };
   lastCheckedAt: string | null;
@@ -100,6 +103,9 @@ export function submissionNote(status: SubmissionStatus, sentCopyStatus: string 
     }
     if (sentCopyStatus === "failed") {
       return `${base} A sent-folder copy could not be saved.`;
+    }
+    if (sentCopyStatus === "not_configured") {
+      return `${base} No IMAP mailbox is configured, so a sent-folder copy was not saved. Open Sending history for the outbound record.`;
     }
     return base;
   }

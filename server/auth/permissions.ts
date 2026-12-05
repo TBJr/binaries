@@ -290,7 +290,14 @@ export function permissionForRequest(path: string, method: string): PermissionKe
     if (method === "POST" && normalized === "/api/campaigns") return "campaigns.create";
     return "campaigns.update";
   }
-  if (normalized.startsWith("/api/contact-import")) return "contacts.import";
+  if (
+    normalized.startsWith("/api/contact-import") ||
+    normalized === "/api/contacts/import" ||
+    normalized === "/api/contacts/import/preview" ||
+    normalized.startsWith("/api/contacts/import/")
+  ) {
+    return "contacts.import";
+  }
   if (normalized.startsWith("/api/contact-lists") || normalized.startsWith("/api/lists")) {
     if (method === "GET") return "lists.read";
     if (method === "POST") return "lists.create";
