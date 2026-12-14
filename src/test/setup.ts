@@ -19,6 +19,7 @@ vi.mock("radix-ui", () => {
 
   function primitive(name: string) {
     return {
+      Provider: element("div", `${name}.Provider`),
       Root: element("div", `${name}.Root`),
       Trigger: element("button", `${name}.Trigger`),
       Portal: element("div", `${name}.Portal`),
@@ -30,6 +31,22 @@ vi.mock("radix-ui", () => {
       Action: element("button", `${name}.Action`),
       Cancel: element("button", `${name}.Cancel`),
       Label: element("label", `${name}.Label`),
+      Arrow: element("div", `${name}.Arrow`),
+      Image: element("img", `${name}.Image`),
+      Fallback: element("span", `${name}.Fallback`),
+      Group: element("div", `${name}.Group`),
+      Item: element("div", `${name}.Item`),
+      CheckboxItem: element("div", `${name}.CheckboxItem`),
+      RadioGroup: element("div", `${name}.RadioGroup`),
+      RadioItem: element("div", `${name}.RadioItem`),
+      ItemIndicator: element("span", `${name}.ItemIndicator`),
+      Separator: element("div", `${name}.Separator`),
+      Sub: element("div", `${name}.Sub`),
+      SubTrigger: element("button", `${name}.SubTrigger`),
+      SubContent: element("div", `${name}.SubContent`),
+      CollapsibleTrigger: element("button", `${name}.CollapsibleTrigger`),
+      CollapsibleContent: element("div", `${name}.CollapsibleContent`),
+      Viewport: element("div", `${name}.Viewport`),
     };
   }
 

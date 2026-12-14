@@ -1,8 +1,12 @@
 import { Navigate, useLocation } from "react-router-dom";
 
 import { AuthLoadingScreen } from "@/components/auth/AuthLoadingScreen";
-import { authClient } from "@/lib/auth-client";
+import { TwoFactorSetupRequired } from "@/components/auth/TwoFactorSetupRequired";
+import { DashboardLayout } from "@/components/layout/DashboardLayout";
+import { AccessDeniedPage } from "@/pages/AccessDeniedPage";
 import { useAccountGate } from "@/hooks/useAccountGate";
+import { resolveAppRouteAccess } from "@/lib/app-route-access";
+import { authClient } from "@/lib/auth-client";
 import { useAuthorization } from "@/lib/authorization";
 
 type ProtectedRouteProps = {
@@ -28,32 +32,33 @@ export function ProtectedRoute({ children }: ProtectedRouteProps) {
     return <Navigate to="/verify-email/" replace state={{ email: session.user.email }} />;
   }
 
-  if (gate.mustChangePassword) {
-    if (!pathname.startsWith("/app/change-password/")) {
-      return <Navigate to="/app/change-password/" replace />;
-    }
-    return children;
+  const access = resolveAppRouteAccess({
+    pathname,
+    mustChangePassword: gate.mustChangePassword,
+    twoFactorEnforcementRequired: gate.twoFactorEnforcementRequired,
+    permissionsLoaded: authorization.loaded,
+    can: authorization.can,
+    features: authorization.features,
+  });
+
+  if (access.kind === "password-change") {
+    return <Navigate to="/app/change-password/" replace />;
   }
 
-  if (
-    gate.twoFactorEnforcementRequired &&
-    !pathname.startsWith("/app/settings/security") &&
-    !pathname.startsWith("/app/settings/profile")
-  ) {
-    return <Navigate to="/app/settings/profile/" replace />;
+  if (access.kind === "two-factor-setup") {
+    return (
+      <DashboardLayout>
+        <TwoFactorSetupRequired />
+      </DashboardLayout>
+    );
   }
 
-  const section: "compose" | "drafts" | "campaigns" | "recipients" | "templates" | "history" | "roles" | "auditLog" | null = pathname.startsWith("/app/compose/") ? "compose"
-    : pathname.startsWith("/app/drafts/") ? "drafts"
-      : pathname.startsWith("/app/campaigns/") ? "campaigns"
-        : pathname.startsWith("/app/recipients/") ? "recipients"
-          : pathname.startsWith("/app/templates/") ? "templates"
-            : pathname.startsWith("/app/history/") ? "history"
-              : pathname.startsWith("/app/admin/roles/") ? "roles"
-                : pathname.startsWith("/app/admin/audit/") || pathname.startsWith("/app/admin/audit-logs/") ? "auditLog"
-                  : null;
-  if (authorization.loaded && section && !authorization.features[section]) {
-    return <Navigate to="/app/" replace />;
+  if (access.kind === "denied") {
+    return (
+      <DashboardLayout>
+        <AccessDeniedPage />
+      </DashboardLayout>
+    );
   }
 
   return children;
