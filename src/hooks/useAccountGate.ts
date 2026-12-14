@@ -22,7 +22,6 @@ export function useAccountGate(): AccountGate {
 
   useEffect(() => {
     function refreshAccountGate() {
-      setRemote(null);
       setRefreshKey((current) => current + 1);
     }
 

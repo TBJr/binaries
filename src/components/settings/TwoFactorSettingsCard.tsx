@@ -7,6 +7,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import type { AccountSecurityState } from "@/hooks/useAccountSecurity";
+import { notifyAccountSecurityUpdated } from "@/lib/account-security-events";
 import { authClient } from "@/lib/auth-client";
 
 type TwoFactorSettingsCardProps = {
@@ -61,6 +62,7 @@ export function TwoFactorSettingsCard({
 
     setTotpUri(uri);
     setBusy(false);
+    notifyAccountSecurityUpdated();
   }
 
   async function confirmTotp() {
@@ -77,6 +79,7 @@ export function TwoFactorSettingsCard({
     setPassword("");
     await authClient.getSession();
     await onSecurityReload();
+    notifyAccountSecurityUpdated();
   }
 
   async function disableTwoFactor() {
@@ -92,6 +95,7 @@ export function TwoFactorSettingsCard({
     setBackupCodes([]);
     await authClient.getSession();
     await onSecurityReload();
+    notifyAccountSecurityUpdated();
   }
 
   async function regenerateBackupCodes() {
